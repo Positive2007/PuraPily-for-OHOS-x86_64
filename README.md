@@ -28,7 +28,7 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 应用版本 | **2.7.8**（`versionCode 2007008`） |
+| 应用版本 | **2.7.9**（`versionCode 2007009`） |
 | 包名 | `com.pura.pili`（与上游一致） |
 | 基线 | 上游 `aryue/PuraPily` v2.7.5（`versionCode 2007005`） |
 | 编译 SDK | OpenHarmony API 23（6.1.0.32） |
@@ -36,12 +36,20 @@
 | 许可证 | GPL-3.0-only |
 
 > 安装包在 [Releases](../../releases) 中提供：
-> `PuraPily-2.7.8-kaihong-api23-signed.hap`（已用调试证书签名，可直接 `hdc install`）与 `-unsigned.hap`（需自行签名）。
+> `PuraPily-2.7.9-kaihong-api23-signed.hap`（已用调试证书签名，可直接 `hdc install`）与 `-unsigned.hap`（需自行签名）。
 > 由于包名与上游相同，本分支会**覆盖安装/替换**设备上已有的官方版 PuraPily，两者不能共存。
 
 ## 更新日志
 
-### v2.7.8（当前）
+### v2.7.9（当前）
+
+修复开鸿 x86 PC 真机（`deviceType` 上报为 `default`，此前被当成移动设备）上的两个问题：
+
+- **桌面窗口按窗口形态识别**：`utils/PcDevice.ets` 新增运行时探测（`getWindowStatus()` 为浮动/最大化/分屏，或 `getWindowDecorHeight() > 0`），开鸿 `default` 设备也能走桌面分支；`2in1`/`pc` 仍按设备类型判定。
+- **启动不再默认最大化**：桌面窗口启动时不再调用移动端 `setWindowLayoutFullScreen(true)`（开鸿上它会把窗口钉成不可缩放的最大化形态、标题栏与状态栏叠在一起）；改为关闭布局全屏、恢复系统栏与标题栏悬停，并在窗口被系统恢复成最大化/全屏时 `recover()` 还原为普通浮动窗口。之后手动最大化得到的是标准最大化窗口，不会带沉浸式布局的问题。
+- **真视频全屏**：桌面窗口进入全屏按严格链序执行——`maximize(ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER)` → `setWindowLayoutFullScreen(true)` → `setWindowSystemBarEnable([])` → `setSpecificSystemBarEnabled('status', false)` → `setTitleAndDockHoverShown(false, false)` → 最后 `setWindowDecorVisible(false)`（前几步会重建 decor）；退出时逆序恢复并 `recover()`，进入前为最大化则 `maximize(EXIT_IMMERSIVE)`。
+
+### v2.7.8
 
 - **侧栏收起后，展开按钮默认隐藏**：仅在鼠标移到窗口边缘热区时淡入显示（`onHover`，150ms 过渡），移开后消失；触屏设备可直接点击边缘热区展开。
 - **未收起时的收起按钮不再遮挡视频**：分隔线中点的圆形 `›` 按钮整体移入侧栏一侧（左缘贴分隔线），与播放器画面零重叠；点击命中区域同步移动，收起/展开行为不变。
@@ -78,7 +86,7 @@
 | 搜索 / 直播长列表 | API 26 懒加载布局 | `Column` / `Flex` 换行（非懒加载，长列表性能下降） |
 | 运行中系统字号变化 | 实时跟随 | 仅启动/切换时对齐一次 |
 | 悬浮底栏默认值 | 开启 | 关闭（PC 操作习惯） |
-| PC（2in1）窗口 | 移动端沉浸式 | 常规窗口 + 真窗口全屏、空格/ESC/双击、可收起侧栏 |
+| PC（2in1 / 开鸿桌面）窗口 | 移动端沉浸式 | 常规浮窗启动（不默认最大化）+ 真窗口全屏（隐藏标题栏与任务栏）、空格/ESC/双击、可收起侧栏 |
 
 ## 构建
 
@@ -131,10 +139,10 @@ node "D:\Program Files\Huawei\DevEco Studio_1\tools\hvigor\bin\hvigorw.js" `
 
 ```bash
 # 首次安装（signed 包）
-hdc install PuraPily-2.7.8-kaihong-api23-signed.hap
+hdc install PuraPily-2.7.9-kaihong-api23-signed.hap
 
 # 覆盖安装升级（本分支每个版本 versionCode 递增）
-hdc install -r PuraPily-2.7.8-kaihong-api23-signed.hap
+hdc install -r PuraPily-2.7.9-kaihong-api23-signed.hap
 ```
 
 - `unsigned` 包需要先用自己的证书签名（`hap-sign-tool` 或 DevEco 的签名能力）。
@@ -142,7 +150,8 @@ hdc install -r PuraPily-2.7.8-kaihong-api23-signed.hap
 
 ## 验证情况与已知限制
 
-- 本分支的界面与交互改动在 **MateBook Pro 模拟器（2in1，HarmonyOS 7.0.0 / API 26，x86_64）** 上完成验证：安装启动、首页、设置、视频播放页分栏、真窗口全屏 / ESC 退出、空格与双击暂停、侧栏收起与悬停展开按钮等均正常，无 jscrash。
+- 本分支的界面与交互改动在 **MateBook Pro 模拟器（2in1，HarmonyOS 7.0.0 / API 26，x86_64）** 上完成验证：安装启动（浮窗，非最大化）、首页、设置、视频播放页分栏、真窗口全屏 / ESC 退出、空格与双击暂停、侧栏收起与悬停展开按钮等均正常，无 jscrash。
+- v2.7.9 针对开鸿真机 `deviceType=default` 的桌面窗口识别与真全屏链序**尚未在开鸿真机验证**（模拟器无法复现开鸿窗口管理器行为）；可用 `hdc shell hilog | grep PcDevice` 查看探测结果（`probe: deviceType=... status=... decor=... desktop=true/false`）与 `FSDBG` 全屏日志确认。
 - 源码已用 **OpenHarmony API 23 SDK** 编译通过（`BUILD SUCCESSFUL`），编译期不再引用任何 API 23 中不存在的 Kit / 符号。
 - 模拟器系统为 API 26，与开鸿 API 23 仍有差异：**无法验证开鸿真机上的模块缺失**（如 `MediaKit`、`ArkWeb`、`FormKit`、`NotificationKit`、`BackgroundTasksKit`、`SensorServiceKit`、`IPCKit`、`MultimodalAwarenessKit` 等未在开鸿真机逐一实测）。若真机启动日志提示某模块缺失，需要在启动链做动态导入或降级。
 - 直播、番剧、登录（WebView）、离线缓存等依赖上述模块的功能，建议在开鸿真机上按需回归。
@@ -157,7 +166,7 @@ hdc install -r PuraPily-2.7.8-kaihong-api23-signed.hap
 │   ├── libs/                    ijkplayer HAR 与 x86_64 / arm64-v8a 原生库
 │   └── src/main/
 │       ├── ets/
-│       │   ├── utils/PcDevice.ets       PC（2in1）形态判断
+│       │   ├── utils/PcDevice.ets       桌面窗口识别（2in1/pc 或按窗口形态识别开鸿 default）
 │       │   ├── utils/KaiCompat.ets      API 23 兼容占位（apiAvailable、KaiReusableInfo）
 │       │   ├── utils/GlassMaterial.ets  材质降级实现
 │       │   ├── components/SplitPaneLayout.ets  分栏布局与侧栏收起/展开按钮

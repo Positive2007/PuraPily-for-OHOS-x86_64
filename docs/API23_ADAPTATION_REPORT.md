@@ -2,7 +2,7 @@
 
 - 工程：本仓库（由上游 `aryue/PuraPily` 2.7.5 源码复制后适配，首个提交为上游 v2.7.5 原样导入）
 - 编译：OpenHarmony API 23 SDK（6.1.0.32，SDK 目录下 `23/`），release 构建
-- 产物：`PuraPily-<版本>-kaihong-api23-signed.hap` / `-unsigned.hap`（module.json：`minAPIVersion=23`、`targetAPIVersion=23`、`compileSdkVersion=6.1.0.32`，`deviceTypes=["default","tablet","2in1"]`；最新为 2.7.8）
+- 产物：`PuraPily-<版本>-kaihong-api23-signed.hap` / `-unsigned.hap`（module.json：`minAPIVersion=23`、`targetAPIVersion=23`、`compileSdkVersion=6.1.0.32`，`deviceTypes=["default","tablet","2in1"]`；最新为 2.7.9）
 - 验证：`unzip -t` 通过；API 26 x86_64 模拟器安装、启动、首页渲染、进入视频详情页均正常，无 jscrash（模拟器只能验证 JS/ArkUI 逻辑，不能验证开鸿模块缺失）
 
 ## 一、API 23 没有的接口 → 影响功能 → 处理方式
@@ -92,3 +92,22 @@
 - **未收起时的收起按钮不再压住视频画面**：分隔线手柄中点的 26×26vp 圆形按钮通过 `.translate({ x: swapped ? -13 : 13 })` 整体挪进侧栏一侧，左缘正好贴分隔线、完全落在简介面板内（`uitest dumpLayout` 实测：分隔线手柄 `[2004,1071][2065,1208]`，按钮 `[2035,1115][2084,1164]`，按钮左缘 = 分隔线 x，与视频区零重叠）；`translate` 同时移动命中区域，点击仍可正常收起/展开。
 - 构建：OpenHarmony API 23 SDK `BUILD SUCCESSFUL`（`build_api23_11.log`），ets-loader 组件直调扫描 0 处。
 - MateBook Pro 2in1 模拟器验证：展开态圆形 › 按钮位于侧栏左缘（不再压视频）；点击收起后右缘无按钮；`uinput -M -m` 将鼠标移到右缘热区后出现 ‹ 按钮；移回视频区后按钮消失；点击热区恢复分栏且按钮回到侧栏左缘。
+
+## 七、v2.7.9 开鸿真机（deviceType=default）桌面窗口识别、真全屏与启动不最大化
+
+版本：`2.7.9` / `versionCode 2007009`（`PuraPily-2.7.9-kaihong-api23-{signed,unsigned}.hap`）。
+
+**问题根因**：开鸿 x86 PC 的 `deviceInfo.deviceType` 上报为 `default`（不是 `2in1`/`pc`），此前 `isPcLikeDevice()` 判为 false，导致：
+1. 启动走移动端分支 `setWindowLayoutFullScreen(true)`——开鸿 x86 上该接口会把窗口钉成不可缩放的「最大化」形态（标题栏与系统状态栏叠在一起、拖拽/还原异常），即「启动默认最大化」；
+2. 播放页全屏走移动端旋转分支（`setPreferredOrientation` + 布局全屏），窗口不会真正全屏，标题栏与任务栏仍在，只是内容铺满窗口。
+
+**改动**：
+
+- `utils/PcDevice.ets`：新增运行时窗口形态探测。`registerDesktopProbeWindow(win)` 在 `onWindowStageCreate` 里注册主窗口；`windowLooksDesktop()` 判定条件为 `getWindowStatus()` 为 `FLOATING`/`MAXIMIZE`/`SPLIT_SCREEN`，或 `getWindowDecorHeight() > 0`（手机/平板恒为 `FULL_SCREEN` 且装饰高度 0，不会误判）；命中后永久缓存为 true；`isPcLikeDevice()` 在 deviceType 非 2in1/pc 时回退到该探测。`refreshDesktopWindow(true)` 用于首帧后与进播放页前补测。
+- `entryability/EntryAbility.ets`：新增 `normalizeDesktopWindow(win)`（桌面窗口启动规范化）：`setWindowLayoutFullScreen(false)` → `setWindowSystemBarEnable(['status','navigation'])` → `setTitleAndDockHoverShown(true, true)` → 若 `getWindowStatus()` 为 `MAXIMIZE`/`FULL_SCREEN` 则 `recover()` 还原为普通浮动窗口 → `setWindowDecorVisible(true)` → 状态栏/导航条安全高度置 0；`setupImmersiveWindow()` 桌面分支调用它；首帧后 500ms 补测若才识别为桌面窗口则再补做一次规范化。启动不再默认最大化，用户手动最大化得到的是标准最大化窗口。
+- `pages/VideoPlayerPage.ets`：`isPcDevice` 改为可变字段，`aboutToAppear` 里 `refreshDesktopWindow(true)` 后重新取值；桌面窗口真全屏改为「严格链序」（与开鸿 x86 实测结论一致）：
+  - 进入：`getWindowStatus()` 为 `MAXIMIZE` 先 `recover()` → `maximize(ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER)`（回退 `ENTER_IMMERSIVE` / `maximize()`）→ `setWindowLayoutFullScreen(true)` → `setWindowSystemBarEnable([])` → `setSpecificSystemBarEnabled('status', false)` → `setTitleAndDockHoverShown(false, false)` → 最后 `setWindowDecorVisible(false)`（前几步会重建 decor，隐藏标题栏必须最后）；用 `pcFsEntered_` 记录是否由本页进入过全屏。
+  - 退出：`setWindowLayoutFullScreen(false)` → `setWindowSystemBarEnable(['status','navigation'])` → `setSpecificSystemBarEnabled('status', true)` → `setTitleAndDockHoverShown(true, true)` → 无条件 `recover()` → 进入前为 `MAXIMIZE` 则 `maximize(EXIT_IMMERSIVE)` → 最后 `setWindowDecorVisible(true)`。
+- 构建：OpenHarmony API 23 SDK `BUILD SUCCESSFUL`（`build_api23_15.log`），ets-loader 组件直调扫描 0 处。
+- MateBook Pro 2in1 模拟器（API 26 x86_64）回归：启动浮窗 `[515,281][2605,1675]`（status=4 FLOATING）首页/底栏正常；播放页进入全屏后窗口 `[0,0][3120,2080]` 铺满屏幕、无标题栏/任务栏；ESC 退出后恢复原浮窗与左右分栏布局。
+- 未验证：开鸿真机上的实际全屏链与启动窗口形态（模拟器为 API 26 2in1，无法复现 deviceType=default 的开鸿窗口管理器行为），需在开鸿真机复测。

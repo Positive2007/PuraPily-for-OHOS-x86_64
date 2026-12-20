@@ -32,7 +32,7 @@ import { StatusBarUtils } from '../utils/StatusBarUtils';
 import { BiliLinkParser, BiliLinkResult } from '../utils/BiliLinkParser';
 import { checkForUpdate, UpdateCheckStatus } from '../services/UpdateChecker';
 import { RecommendFilterSettings } from '../services/RecommendFilterSettings';
-import { isPcLikeDevice } from '../utils/PcDevice';
+import { isPcLikeDevice, refreshDesktopWindow, registerDesktopProbeWindow } from '../utils/PcDevice';
 
 const DOMAIN = 0x0000;
 const TAG = 'EntryAbility';
@@ -548,30 +548,64 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  private desktopWindowNormalized: boolean = false;
+
+  /**
+   * 桌面窗口（2in1 / 开鸿 PC）的启动窗口规范化：
+   * 1) 常态绝不进入移动端沉浸式布局 setWindowLayoutFullScreen(true)——开鸿 x86 上它会把窗口钉成
+   *    不可缩放的最大化形态（标题栏与系统状态栏叠在一起、拖拽/还原异常）。这里强制关掉，
+   *    并恢复系统栏与标题栏悬停显示。
+   * 2) 若启动时窗口被系统恢复成最大化/全屏，立即 recover() 还原为普通浮动窗口：
+   *    这样应用启动不再默认最大化，用户手动最大化得到的是标准最大化窗口，不会带沉浸式布局的毛病。
+   */
+  private async normalizeDesktopWindow(windowClass: window.Window): Promise<void> {
+    this.desktopWindowNormalized = true;
+    try {
+      await windowClass.setWindowLayoutFullScreen(false);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'PC setWindowLayoutFullScreen(false) failed: %{public}s', errMsg(e));
+    }
+    try {
+      await windowClass.setWindowSystemBarEnable(['status', 'navigation']);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'PC setWindowSystemBarEnable failed: %{public}s', errMsg(e));
+    }
+    try {
+      await windowClass.setTitleAndDockHoverShown(true, true);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'PC setTitleAndDockHoverShown failed: %{public}s', errMsg(e));
+    }
+    try {
+      const st: window.WindowStatusType = windowClass.getWindowStatus();
+      if (st === window.WindowStatusType.MAXIMIZE || st === window.WindowStatusType.FULL_SCREEN) {
+        await windowClass.recover();
+        hilog.info(DOMAIN, TAG, 'PC start window recovered from status=%{public}d', st);
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'PC start window recover failed: %{public}s', errMsg(e));
+    }
+    try {
+      windowClass.setWindowDecorVisible(true);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'PC setWindowDecorVisible failed: %{public}s', errMsg(e));
+    }
+    StatusBarUtils.updateNavigationInset(0);
+    AppStorage.setOrCreate('statusBarHeight', 0);
+    AppStorage.set('statusBarHeight', 0);
+    try {
+      const props = windowClass.getWindowProperties();
+      let decorH: number = 0;
+      try { decorH = windowClass.getWindowDecorHeight(); } catch (_e) {}
+      hilog.info(DOMAIN, TAG, 'PC window status=%{public}d decor=%{public}d rect=%{public}s drawable=%{public}s',
+        windowClass.getWindowStatus(), decorH, JSON.stringify(props.windowRect), JSON.stringify(props.drawableRect));
+    } catch (_e) {}
+  }
+
   private async setupImmersiveWindow(): Promise<void> {
     try {
       const windowClass = await window.getLastWindow(this.context);
       if (isPcLikeDevice()) {
-        // PC / 2in1：保持系统窗口形态（标题栏 + 任务栏由窗口管理器避让），
-        // 不进入沉浸式全屏布局、不隐藏系统栏，否则启动时会盖住任务栏或把顶栏顶出可见区。
-        try {
-          await windowClass.setWindowLayoutFullScreen(false);
-        } catch (e) {
-          hilog.warn(DOMAIN, TAG, 'PC setWindowLayoutFullScreen(false) failed: %{public}s', errMsg(e));
-        }
-        try {
-          windowClass.setWindowDecorVisible(true);
-        } catch (e) {
-          hilog.warn(DOMAIN, TAG, 'PC setWindowDecorVisible failed: %{public}s', errMsg(e));
-        }
-        StatusBarUtils.updateNavigationInset(0);
-        AppStorage.setOrCreate('statusBarHeight', 0);
-        AppStorage.set('statusBarHeight', 0);
-        try {
-          const props = windowClass.getWindowProperties();
-          hilog.info(DOMAIN, TAG, 'PC window rect=%{public}s drawable=%{public}s',
-            JSON.stringify(props.windowRect), JSON.stringify(props.drawableRect));
-        } catch (_e) {}
+        await this.normalizeDesktopWindow(windowClass);
         return;
       }
       // ★ 在 loadContent 之前设置全屏布局，避免首帧渲染有 117px 避让区
@@ -606,6 +640,14 @@ export default class EntryAbility extends UIAbility {
   onWindowStageCreate(windowStage: window.WindowStage): void {
     HighRefreshService.getInstance().setMainWindow(windowStage.getMainWindowSync());
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onWindowStageCreate');
+    // 先注册主窗口做桌面形态探测：开鸿 x86 PC 的 deviceType 是 default，只能按窗口形态
+    // （浮动/最大化/带标题栏装饰）识别；必须早于 setupImmersiveWindow 与 loadContent，
+    // 否则首帧仍会按移动端沉浸式布局渲染。
+    try {
+      registerDesktopProbeWindow(windowStage.getMainWindowSync());
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'registerDesktopProbeWindow failed: %{public}s', errMsg(e));
+    }
     AppNavigation.prepareForWindowReload();
     // ★ 在 loadContent 之前设置全屏模式，避免首帧渲染时状态栏/胶囊闪烁
     // （首帧 statusBarHeight 由 onCreate 中持久化的默认值 40 兜底，不再依赖异步 getWindowAvoidArea）
@@ -634,6 +676,16 @@ export default class EntryAbility extends UIAbility {
       }
       hilog.info(DOMAIN, TAG, 'Succeeded in loading the content. Data: %{public}s', JSON.stringify(data) ?? '');
       this.applyOrientationLockFromPrefs();
+      // 首帧后再补测一次桌面窗口形态（个别设备在 onWindowStageCreate 时装饰高度/窗口状态还没就绪）。
+      setTimeout(() => {
+        // 首帧后再补测一次桌面窗口形态（个别设备在 onWindowStageCreate 时窗口状态还没就绪）；
+        // 若此时才识别为桌面窗口，补做一次窗口规范化，避免停留在移动端沉浸式布局。
+        if (refreshDesktopWindow(true) && !this.desktopWindowNormalized) {
+          window.getLastWindow(this.context)
+            .then((win: window.Window) => this.normalizeDesktopWindow(win))
+            .catch(() => {});
+        }
+      }, 500);
       AppStorage.setOrCreate('appWindowStage', windowStage);
 
       const snapshot = this.pendingContinuation;

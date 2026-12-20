@@ -91,7 +91,7 @@ import { preferences } from '@kit.ArkData';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import deviceInfo from '@ohos.deviceInfo';
 import { KeyCode } from '@kit.InputKit';
-import { isPcLikeDevice } from '../utils/PcDevice';
+import { isPcLikeDevice, refreshDesktopWindow } from '../utils/PcDevice';
 import { StatusBarUtils } from '../utils/StatusBarUtils';
 import { PlaybackWindow } from '../services/PlaybackWindow';
 import AVCastPicker from '@ohos.multimedia.avCastPicker';
@@ -1998,7 +1998,7 @@ export struct VideoPlayerPage {
   // ⭐ 全屏手势回弹刚度（固定）
   private readonly FS_SPRING_STIFFNESS: number = 28;
   // ⭐ PC/2in1 屏幕窗口固定不旋转：全屏走"窗口内全屏"分支（跳过旋转 API，手动切横屏布局）
-  private readonly isPcDevice: boolean = isPcLikeDevice();
+  private isPcDevice: boolean = isPcLikeDevice();
   private lastSpaceKeyAt_: number = 0;
   private lastEscKeyAt_: number = 0;
   private pcPreFsIsLs: boolean = false;  // PC 进入全屏前的 isLs，退出时恢复
@@ -5204,6 +5204,9 @@ export struct VideoPlayerPage {
   }
 
   async aboutToAppear() {
+    // 进页前再确认一次桌面窗口形态（开鸿 PC 的 deviceType 是 default，按窗口形态判定）。
+    refreshDesktopWindow(true);
+    this.isPcDevice = isPcLikeDevice();
     // 每个播放页各自登记自己的 Surface：相关推荐 push 出的新页不会抢走本页视频面。
     PlayerSurfaceNode.setActive(this.surfaceNode);
     if (this.navHost) {
@@ -9359,6 +9362,7 @@ export struct VideoPlayerPage {
   }
 
   private pcPreFsWindowStatus_: number = -1;
+  private pcFsEntered_: boolean = false;
 
   /** PC/2in1：等待窗口可绘制区尺寸真正落到页面（maximize/recover 后 windowRect/drawableRect 异步变化）。 */
   private async waitForPcWindowViewport(): Promise<void> {
@@ -9387,18 +9391,43 @@ export struct VideoPlayerPage {
     }
   }
 
-  /** PC/2in1 进入全屏：让窗口真正全屏（隐藏标题栏与任务栏、铺满整个屏幕），而不是只把内容铺满窗口。 */
+  /**
+   * 桌面窗口进入全屏：让窗口真正全屏（标题栏与任务栏都消失、铺满整个屏幕），而不是只把内容铺满窗口。
+   *
+   * 开鸿 x86 PC 实测的严格链序（顺序不能换）：
+   *   0) 先切窗口模式（maximize / recover 会重建 decor，必须排在隐藏标题栏之前）；
+   *   1) setWindowLayoutFullScreen(true)：布局铺到系统栏下方；
+   *   2) setWindowSystemBarEnable([]) / setSpecificSystemBarEnabled('status', false)：压住底部任务栏；
+   *   3) setTitleAndDockHoverShown(false, false)：禁止标题栏/任务栏悬停浮出；
+   *   4) setWindowDecorVisible(false)：隐藏标题栏，必须最后调用（前几步都会重建 decor）。
+   * 每一步都独立 try/catch：不同设备支持程度不同（如 HarmonyOS 2in1 上仅 maximize(immersive) 即可）。
+   */
   private async enterPcFullscreenWindow(): Promise<void> {
     if (!this.mw || !isPcLikeDevice()) return;
     try {
       const status: window.WindowStatusType = this.mw.getWindowStatus();
       if (status === window.WindowStatusType.FULL_SCREEN) return;
       this.pcPreFsWindowStatus_ = status;
+      // 第 0 步：窗口模式。已是最大化时先 recover()，再由 maximize 以沉浸式进入全屏。
+      if (status === window.WindowStatusType.MAXIMIZE) {
+        try { await this.mw.recover(); } catch (_e) {}
+      }
       try {
         await this.mw.maximize(window.MaximizePresentation.ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER);
       } catch (_e) {
-        await this.mw.maximize(window.MaximizePresentation.ENTER_IMMERSIVE);
+        try {
+          await this.mw.maximize(window.MaximizePresentation.ENTER_IMMERSIVE);
+        } catch (_e2) {
+          await this.mw.maximize();
+        }
       }
+      this.pcFsEntered_ = true;
+      // 严格链序：隐藏标题栏必须放在最后。
+      try { await this.mw.setWindowLayoutFullScreen(true); } catch (_e) {}
+      try { await this.mw.setWindowSystemBarEnable([]); } catch (_e) {}
+      try { await this.mw.setSpecificSystemBarEnabled('status', false); } catch (_e) {}
+      try { await this.mw.setTitleAndDockHoverShown(false, false); } catch (_e) {}
+      try { this.mw.setWindowDecorVisible(false); } catch (_e) {}
       logInfo(`[FSDBG] PC enter window fullscreen prevStatus=${status}`);
       await this.waitForPcWindowViewport();
     } catch (e) {
@@ -9406,19 +9435,33 @@ export struct VideoPlayerPage {
     }
   }
 
-  /** PC/2in1 退出全屏：恢复进入前的窗口形态（最大化→保留最大化但退出沉浸；浮窗→恢复原尺寸位置）。 */
+  /**
+   * 桌面窗口退出全屏：恢复进入前的窗口形态（最大化→保留最大化但退出沉浸；浮窗→恢复原尺寸位置）。
+   * 与进入相反的顺序：先关沉浸式布局与恢复系统栏（都会重建 decor），再切窗口模式，
+   * 最后恢复标题栏显示（否则标题栏会被前面的调用再次冲掉）。
+   */
   private async exitPcFullscreenWindow(): Promise<void> {
     if (!this.mw || !isPcLikeDevice()) return;
+    if (!this.pcFsEntered_) return;
+    this.pcFsEntered_ = false;
     try {
-      const status: window.WindowStatusType = this.mw.getWindowStatus();
-      if (status !== window.WindowStatusType.FULL_SCREEN) return;
       const prev = this.pcPreFsWindowStatus_;
       this.pcPreFsWindowStatus_ = -1;
+      try { await this.mw.setWindowLayoutFullScreen(false); } catch (_e) {}
+      try { await this.mw.setWindowSystemBarEnable(['status', 'navigation']); } catch (_e) {}
+      try { await this.mw.setSpecificSystemBarEnabled('status', true); } catch (_e) {}
+      try { await this.mw.setTitleAndDockHoverShown(true, true); } catch (_e) {}
+      // 无条件先 recover()：部分设备 maximize(immersive) 后窗口状态报告为 FULL_SCREEN / MAXIMIZE，
+      // 不 recover 会永久卡在无标题栏状态。
+      try { await this.mw.recover(); } catch (_e) {}
       if (prev === window.WindowStatusType.MAXIMIZE) {
-        await this.mw.maximize(window.MaximizePresentation.EXIT_IMMERSIVE);
-      } else {
-        await this.mw.recover();
+        try {
+          await this.mw.maximize(window.MaximizePresentation.EXIT_IMMERSIVE);
+        } catch (_e) {
+          try { await this.mw.maximize(); } catch (_e2) {}
+        }
       }
+      try { this.mw.setWindowDecorVisible(true); } catch (_e) {}
       logInfo(`[FSDBG] PC exit window fullscreen prevStatus=${prev}`);
       await this.waitForPcWindowViewport();
     } catch (e) {
