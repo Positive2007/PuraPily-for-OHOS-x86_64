@@ -11,7 +11,7 @@ import { HOME_SEARCH_ROW_HEIGHT, HOME_CHANNEL_ROW_HEIGHT, homeChannelRevealOffse
   blurTabProgress, blurTabScale, blurTabColor } from '../utils/HomeHeaderLayout';
 import { HOME_CHANNEL_CURVE, HOME_CHANNEL_DURATION } from '../utils/HomeChannelMotion';
 import { common } from '@kit.AbilityKit';
-import { window, uiMaterial } from '@kit.ArkUI';
+import { window } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
 import { HomeChannelContainer, CHANNEL_TABS, ChannelTabDef, channelPagerIndex } from '../components/HomeChannelContainer';
 import { FloatingBottomBar } from '../components/FloatingBottomBar';
@@ -71,7 +71,7 @@ struct Index {
   private readonly pageStack: NavPathStack = new NavPathStack();
   @StorageProp('bottomBarAutoHide') bottomBarAutoHide: boolean = true;
   @StorageProp('homeBlurHeader') @Watch('onHeaderStyleChange') homeBlurHeader: boolean = true;
-  @StorageLink('floatingBottomBar') @Watch('updateSearchVisibility') floatingBottomBar: boolean = true;
+  @StorageLink('floatingBottomBar') @Watch('updateSearchVisibility') floatingBottomBar: boolean = false;
   @StorageLink('homeBarsHidden') @Watch('updateSearchVisibility') bottomBarHidden: boolean = false;
   @StorageProp('isLandscape') @Watch('updateSearchVisibility') landscapeHeader: boolean = false;
   @StorageLink('homeSearchRowHeight') searchRowHeight: number = HOME_SEARCH_ROW_HEIGHT;
@@ -559,7 +559,7 @@ struct Index {
       Stack({ alignContent: Alignment.TopStart }) {
         // Keep the native title scope fixed; glass and controls inherit one translation.
         NativeHeaderGlass({ surfaceWidth: this.headerMaterialWidth,
-          materialStyle: uiMaterial.ImmersiveStyle.THICK,
+          materialStyle: 'thick',
           surfaceHeight: this.headerSurfaceHeight(),
           scopeId: 'home-header-native-scope' })
         if (this.landscapeHeader) {

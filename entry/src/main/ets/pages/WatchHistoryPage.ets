@@ -19,7 +19,6 @@ import { FirstScreenDataSource } from '../model/FirstScreenDataSource';
 import { WatchHistoryHelper } from '../model/WatchHistoryHelper';
 import { getVideoInfo, getPgcEpIdByBvid, prefetchVideoPlayback } from '../api/BilibiliApi';
 import { VibrateUtils } from '../utils/VibrateUtils';
-import { HdsTabs } from '@kit.UIDesignKit';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { HdsMiniBarButton } from '../components/infra/HdsMiniBarButton';
 import { StatusBarUtils } from '../utils/StatusBarUtils';
@@ -703,32 +702,16 @@ export struct WatchHistoryPage {
       // ── 搜索栏（固定在标题栏正下方，HdsTabs 承载沉浸光感，结构对齐 SearchPage）──
       if (this.showSearchBar && !this.isEmpty) {
         Row() {
-          HdsTabs() {
-            TabContent()
-              .tabBar(this.historySearchBar())
-              .backgroundColor(Color.Transparent)
+          // API 23（KaihongOS）没有 HdsTabs barFloatingStyle 系统材质：改为普通 Row 胶囊 + 磨砂 + 半透明底色
+          Row() {
+            this.historySearchBar()
           }
-          .barWidth(this.searchBarW)
-          .barHeight(40)
-          .barOverlap(true)
-          .barPosition(BarPosition.End)
-          .barFloatingStyle({
-            // ★ 必须显式关闭渐变遮罩，否则 bar 会渲染成一条渐变黑色矩形（SearchPage 同款写法）
-            gradientMask: {
-              maskColor: Color.Transparent
-            },
-            barBottomMargin: 0,
-            systemMaterialEffect: {
-              materialType: GlassMaterial.hdsType(),
-              materialLevel: GlassMaterial.hdsLevel()
-            }
-          })
-          .scrollable(false)
-          .animationDuration(0)
-          .backgroundColor(Color.Transparent)
           .width(this.searchBarW)
           .height(40)
-          .clip(false)
+          .borderRadius(20)
+          .backgroundBlurStyle(GlassMaterial.fallbackBlur('control'))
+          .backgroundColor(GlassMaterial.fallbackColor('control', this.isDarkMode))
+          .clip(true)
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)

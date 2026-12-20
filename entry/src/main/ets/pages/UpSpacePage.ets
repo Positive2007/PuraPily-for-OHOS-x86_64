@@ -1178,8 +1178,7 @@ export struct UpSpacePage {
 
   private submissionOrderMenuOptions(): MenuOptions {
     return {
-      placement: Placement.BottomRight, enableArrow: false, borderRadius: 24,
-      systemMaterial: deviceInfo.apiAvailable('26.0.0') ? GlassMaterial.create('menu', this.isDarkMode) : undefined
+      placement: Placement.BottomRight, enableArrow: false, borderRadius: 24
     };
   }
 

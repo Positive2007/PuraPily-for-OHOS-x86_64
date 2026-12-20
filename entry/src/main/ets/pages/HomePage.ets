@@ -7,7 +7,6 @@ import { HomeEntranceRows } from '../utils/HomeEntranceRows';
 import { CoverFlight } from '../components/HomeCoverNode';
 import { AppNavigation } from '../services/AppNavigation';
 import { HomeInitialLoading } from '../components/HomeInitialLoading';
-import { GlassMaterial } from '../utils/GlassMaterial';
 import { PageSurface } from '../components/PageSurface';
 import { pageBackgroundColor } from '../utils/SurfaceColors';
 import { homeHeaderContentHeight, HOME_SEARCH_ROW_HEIGHT, homeHeaderTopInset } from '../utils/HomeHeaderLayout';
@@ -18,8 +17,8 @@ import { FrameCallback } from '@ohos.arkui.UIContext';
 import { HomeRefreshIndicator } from '../components/HomeRefreshIndicator';
 import { common } from '@kit.AbilityKit';
 import { logInfo, logWarn, logError, errMsg } from '../utils/Logger';
-import { window, curves, display, LengthMetrics, UIUtils, IReusableInfo, UIContext } from '@kit.ArkUI';
-import { hdsMaterial } from '@kit.UIDesignKit';
+import { window, curves, display, LengthMetrics, UIContext } from '@kit.ArkUI';
+import { KaiReusableInfo } from '../utils/KaiCompat';
 import { getRecommendVideos, blacklistUploader, prefetchVideoPlayback } from '../api/BilibiliApi';
 import { getRecommendVideosOptimized } from '../api/RecommendApiOptimized';
 import { PlaybackListPrefetch } from '../services/PlaybackListPrefetch';
@@ -103,9 +102,9 @@ class VideoDataSource extends FirstScreenDataSource<RecommendItem> {
   }
 }
 
-@Component({ freezeWhenInactive: true, reusePool: 'perInstance', poolAccepts: [VideoCardComponent] })
+@Component({ freezeWhenInactive: true })
 export struct HomePage {
-  onCardReusePool?: (info?: IReusableInfo) => void;
+  onCardReusePool?: (info?: KaiReusableInfo) => void;
   onCardRefreshState?: (refreshing: boolean) => void;
   onCardScrolling?: (scrolling: boolean) => void;
   @StorageLink('pageWallpaperEnabled') pageWallpaperEnabled: boolean = false;
@@ -114,7 +113,7 @@ export struct HomePage {
   @StorageProp('otherCardGlassEnabled') otherCardGlassEnabled: boolean = true;
   @StorageLink('isDarkMode') isDarkMode: boolean = false;
   @StorageLink('navIndicatorHeight') navIndicatorHeight: number = 0;
-  @StorageLink('floatingBottomBar') floatingBottomBar: boolean = true;
+  @StorageLink('floatingBottomBar') floatingBottomBar: boolean = false;
   @StorageLink('refreshHomeFlag') @Watch('onRefreshFlagChange') refreshFlag: number = 0;
   @StorageProp('reselectHomeChannel2') @Watch('onReselectHome') reselectHomeFlag: number = 0;
   @StorageLink('hideStatusBar') hideStatusBar: boolean = false;
@@ -487,8 +486,6 @@ export struct HomePage {
   private clickedCarouselIndex: number = -1;
 
   async aboutToAppear() {
-    const pool = UIUtils.getCustomComponentContext(this).getReusePool()?.getReusableInfo(VideoCardComponent);
-    if (pool && !Array.isArray(pool)) this.onCardReusePool?.(pool);
     this.dataSource.onCountChange = (): void => {
       this.feedItemCount = this.dataSource.totalCount();
       this.syncFeedSections();
@@ -2031,8 +2028,6 @@ export struct HomePage {
                           barWidth: this.resolveCarouselTitleBarWidth(),
                           barHeight: this.carouselTitleCapsuleHeight,
                           contentPadding: 4,
-                          materialType: GlassMaterial.hdsType(),
-                          materialLevel: GlassMaterial.hdsLevel(true),
                           barOverlap: true,
                           barPosition: BarPosition.End,
                           onButtonClick: (): void => {

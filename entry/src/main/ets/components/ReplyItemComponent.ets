@@ -4,7 +4,6 @@ import { CommentContentRenderer } from './CommentContentRenderer';
 import { TextSelectionDialog } from './TextSelectionDialog';
 import { measureTextLines } from '../utils/TextMeasure';
 import { logWarn } from '../utils/Logger';
-import { MaterialUtil } from '../utils/MaterialUtil';
 import { VibrateUtils } from '../utils/VibrateUtils';
 import { AppNavigation } from '../services/AppNavigation';
 
@@ -100,7 +99,6 @@ export struct ReplyItemComponent {
       autoCancel: true,
       // ⭐ 沉浸光感（官方"对话框通道"）：THICK 玻璃 + 无光效（复用面板材质配置）
       backgroundColor: Color.Transparent,
-      systemMaterial: MaterialUtil.sheetMaterial()
     }).then((id: number) => {
       this.commentSelDialogId_ = id;
     }).catch((err: Error) => {

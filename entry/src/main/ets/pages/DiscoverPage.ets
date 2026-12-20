@@ -41,7 +41,7 @@ export struct DiscoverPage {
   @StorageLink('isDarkMode') isDarkMode: boolean = false;
   @StorageLink('cardListMargin') cardListMargin: number = 12;
   @StorageLink('navIndicatorHeight') navIndicatorHeight: number = 0;
-  @StorageLink('floatingBottomBar') floatingBottomBar: boolean = true;
+  @StorageLink('floatingBottomBar') floatingBottomBar: boolean = false;
   @StorageProp('reselectHomeChannel3') @Watch('onReselectHome') reselectHomeFlag: number = 0;
   @StorageLink('hideStatusBar') hideStatusBar: boolean = false;
   @StorageLink('pageShowCounter') @Watch('onPageShowReset') pageShowCounter: number = 0;

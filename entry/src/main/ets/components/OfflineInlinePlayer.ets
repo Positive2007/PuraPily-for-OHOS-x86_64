@@ -1,4 +1,5 @@
 import { StatusBarUtils } from '../utils/StatusBarUtils';
+import { isPcLikeDevice } from '../utils/PcDevice';
 import { offlineResume, offlineTime } from '../utils/OfflineCachePresentation';
 import { media } from '@kit.MediaKit';
 import type { PlaybackPlayer } from '../services/PlaybackPlayer';
@@ -162,7 +163,7 @@ export struct OfflineInlinePlayer {
   }
 
   private rotateScreen(): void {
-    if (!this.mw) return;
+    if (!this.mw || isPcLikeDevice()) return;
     this.changedOrientation = true;
     const target = this.containerW_ > this.screenH_
       ? window.Orientation.AUTO_ROTATION_PORTRAIT : window.Orientation.AUTO_ROTATION_LANDSCAPE;
@@ -176,7 +177,7 @@ export struct OfflineInlinePlayer {
     this.mw = null;
     try { win.off('avoidAreaChange', this.onAvoidChange); } catch (_) {}
     if (this.changedBrightness) win.setWindowBrightness(this.originalBrightness).catch(() => {});
-    if (this.changedOrientation) {
+    if (this.changedOrientation && !isPcLikeDevice()) {
       const lock = AppStorage.get<string>('screenOrientationLock') ?? '跟随系统';
       const target = lock === '锁定横屏' ? window.Orientation.AUTO_ROTATION_LANDSCAPE :
         lock === '锁定竖屏' ? window.Orientation.PORTRAIT : window.Orientation.AUTO_ROTATION_RESTRICTED;

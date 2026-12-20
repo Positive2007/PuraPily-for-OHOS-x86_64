@@ -3,12 +3,29 @@ import { window } from '@kit.ArkUI';
 import { logInfo, logWarn, logError } from './Logger';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
+import { isPcLikeDevice } from './PcDevice';
 
 export class StatusBarUtils {
   private static systemBarQueue: Promise<void> = Promise.resolve();
 
+  private static resetPcInsets(): void {
+    AppStorage.setOrCreate('statusBarHeight', 0);
+    AppStorage.set('statusBarHeight', 0);
+    AppStorage.setOrCreate('realStatusBarHeight', 0);
+    AppStorage.set('realStatusBarHeight', 0);
+    AppStorage.setOrCreate('navIndicatorHeight', 0);
+    AppStorage.set('navIndicatorHeight', 0);
+    AppStorage.setOrCreate('realNavIndicatorHeight', 0);
+    AppStorage.set('realNavIndicatorHeight', 0);
+  }
+
   /** Retain the measured inset when the indicator is hidden or a fullscreen page reports zero. */
   static updateNavigationInset(measured: number = 0): void {
+    if (isPcLikeDevice()) {
+      // PC 窗口没有手机式底部导航条，保留任何旧缓存都会让底栏/控件多留一条空边。
+      StatusBarUtils.resetPcInsets();
+      return;
+    }
     const hidden = AppStorage.get<boolean>('hideNavigationIndicator') ?? false;
     const cached = AppStorage.get<number>('realNavIndicatorHeight') ?? 0;
     if (measured > 0 && (!hidden || cached === 0)) {
@@ -20,6 +37,10 @@ export class StatusBarUtils {
 
   /** 隐藏/旋转期间返回的 0 是当前可见区域，不是设备的状态栏高度。 */
   static statusBarInset(win: window.Window): number {
+    if (isPcLikeDevice()) {
+      StatusBarUtils.resetPcInsets();
+      return 0;
+    }
     const measured = win.getUIContext().px2vp(win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).topRect.height);
     if (measured > 0) {
       AppStorage.setOrCreate('realStatusBarHeight', measured);
@@ -30,6 +51,11 @@ export class StatusBarUtils {
 
   /** 所有播放器显隐请求串行落地，旧页面的迟到请求不能覆盖新页面。 */
   static setSystemBars(win: window.Window, status: boolean, navigation: boolean = true): Promise<void> {
+    if (isPcLikeDevice()) {
+      // PC 上系统栏由窗口管理器接管，不下发显隐请求，避免把窗口切进沉浸式布局。
+      StatusBarUtils.resetPcInsets();
+      return Promise.resolve();
+    }
     const apply = async (): Promise<void> => {
       if (status) AppStorage.setOrCreate('statusBarHeight', StatusBarUtils.statusBarInset(win));
       const showIndicator = navigation && !(AppStorage.get<boolean>('hideNavigationIndicator') ?? false);
@@ -50,6 +76,7 @@ export class StatusBarUtils {
    * @param isDarkMode true=深色模式(白字), false=浅色模式(黑字)
    */
   static async updateStatusBarColor(context: common.UIAbilityContext, isDarkMode: boolean) {
+    if (isPcLikeDevice()) return;
     try {
       const windowClass: window.Window = await window.getLastWindow(context);
       // 确保沉浸式布局开启（EntryAbility 已设置，此处作为二次保障）
@@ -74,6 +101,7 @@ export class StatusBarUtils {
    * @param win 页面已持有的窗口对象可直接传入，省一次 getLastWindow 异步中转（返回转场里颜色跟手）。
    */
   static async setPlayerStatusBarContent(context: common.UIAbilityContext, win?: window.Window): Promise<void> {
+    if (isPcLikeDevice()) return;
     try {
       const target: window.Window = win ?? await window.getLastWindow(context);
       await target.setWindowSystemBarProperties({
@@ -92,6 +120,7 @@ export class StatusBarUtils {
    * 单次 setWindowSystemBarProperties 落地，不走 updateStatusBarColor 的全屏布局重设。
    */
   static async restoreThemeStatusBarContent(context: common.UIAbilityContext, win?: window.Window): Promise<void> {
+    if (isPcLikeDevice()) return;
     const dark = AppStorage.get<boolean>('isDarkMode') ?? true;
     try {
       const target: window.Window = win ?? await window.getLastWindow(context);
@@ -113,6 +142,7 @@ export class StatusBarUtils {
    * @param hide true=隐藏状态栏，false=显示状态栏
    */
   static async setStatusBarHidden(context: common.UIAbilityContext, hide: boolean) {
+    if (isPcLikeDevice()) return;
     try {
       const windowClass: window.Window = await window.getLastWindow(context);
       

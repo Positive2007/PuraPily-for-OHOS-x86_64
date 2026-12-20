@@ -1,4 +1,3 @@
-import deviceInfo from '@ohos.deviceInfo';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { curves, CommonModifier } from '@kit.ArkUI';
 import { GlassMaterial } from '../utils/GlassMaterial';
@@ -79,11 +78,10 @@ export struct FloatingBottomBar {
   }
 
   private barMaterial(): CommonModifier {
-    const modifier = new CommonModifier().borderRadius(28).clip(false).backgroundColor(Color.Transparent);
-    if (this.immersive && deviceInfo.apiAvailable('26.0.0')) {
-      return modifier.systemMaterial(GlassMaterial.create('capsule', true));
-    }
-    return modifier.backgroundBlurStyle(BlurStyle.COMPONENT_THICK);
+    // API 23 没有 uiMaterial / systemMaterial：底部悬浮导航条降级为系统磨砂 + 半透明底色。
+    const modifier = new CommonModifier().borderRadius(28).clip(false)
+      .backgroundColor(GlassMaterial.fallbackColor('capsule', this.isDarkMode));
+    return modifier.backgroundBlurStyle(GlassMaterial.fallbackBlur('capsule'));
   }
 
   private itemColor(index: number): ResourceColor {
@@ -120,10 +118,7 @@ export struct FloatingBottomBar {
     // Keep tab children interactive while excluding the content below this bar.
     .hitTestBehavior(this.hidden ? HitTestMode.None : HitTestMode.BLOCK_HIERARCHY)
     .barWidth(this.barWidth).barHeight(56).width(this.barWidth).height(56)
-    .barFloatingStyle({
-      barWidth: { smallBarWidth: this.barWidth, mediumBarWidth: this.barWidth, largeBarWidth: this.barWidth },
-      barSideMargin: 0, barBottomMargin: 0, maskColor: Color.Transparent, maskHeight: 0
-    })
+    // API 23 的 Tabs 没有 barFloatingStyle（API 26 悬浮导航条样式），改由 barModifier 提供磨砂底与圆角。
     // Observe the actual native tab surface; child tabs can consume the host Row touch.
     .onTouch((event: TouchEvent) => {
       AppStorage.setOrCreate('nativeCardLightActive', event.type === TouchType.Down || event.type === TouchType.Move);

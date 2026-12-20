@@ -68,7 +68,6 @@ __pycache__/
 /CLAUDE.md
 /.agents/
 /.codex/
-/docs/
 *.bak
 *.orig
 *.tmp

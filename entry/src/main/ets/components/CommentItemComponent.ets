@@ -1,17 +1,16 @@
 import { CommentActionMenu } from './CommentActionMenu';
 import { CommentReplySurface } from './CommentReplySurface';
-import { systemShare } from '@kit.ShareKit';
 import { common } from '@kit.AbilityKit';
 import { ObservableComment } from '../model/ObservableComment';
 import { CommentMember, VideoDetail, setCommentLike, setCommentDislike } from '../api/BilibiliApi';
-import { componentUtils, LevelMode, ImmersiveMode } from '@kit.ArkUI';
+import { componentUtils } from '@kit.ArkUI';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { ReplyItemComponent } from './ReplyItemComponent';
 import { CommentContentRenderer } from './CommentContentRenderer';
 import { TextSelectionDialog } from './TextSelectionDialog';
 import { measureTextLines } from '../utils/TextMeasure';
 import { logWarn } from '../utils/Logger';
 import { AppNavigation } from '../services/AppNavigation';
-import { MaterialUtil } from '../utils/MaterialUtil';
 import { VibrateUtils } from '../utils/VibrateUtils';
 import { fmtCount } from '../utils/NumberFormat';
 import { secondaryTextColor } from '../utils/SurfaceColors';
@@ -86,7 +85,6 @@ export struct CommentItemComponent {
   @State replies_: ObservableComment[] = [];
   @State isTextExpanded: boolean = false;
   @State reactionPending: boolean = false;
-  private shareController: systemShare.ShareController | null = null;
   // ⭐ 长按文本选取弹窗：openCustomDialog 返回的对话框 id
   private commentSelDialogId_: number = -1
   /** ⭐ 评论文本实际容器宽度（vp，onAreaChange 实测；各布局宽度不同） */
@@ -219,13 +217,13 @@ export struct CommentItemComponent {
   }
 
   private async shareComment(): Promise<void> {
+    // API 23（KaihongOS）没有 @kit.ShareKit（systemShare 系统分享面板）：分享降级为复制链接
     const url = `https://www.bilibili.com/video/av${this.comment.oid}/#reply${this.comment.rpid}`;
-    this.shareController = new systemShare.ShareController(new systemShare.SharedData({
-      utd: 'general.plain-text', content: `${this.comment.member?.uname ?? ''}：${this.comment.content?.message ?? ''}\n${url}`
-    }));
     try {
-      await this.shareController.show(this.getUIContext().getHostContext() as common.UIAbilityContext, {});
-    } catch (error) { logWarn('打开评论分享失败', error); }
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url);
+      await pasteboard.getSystemPasteboard().setData(data);
+      this.getUIContext().getPromptAction().showToast({ message: '已复制评论链接' });
+    } catch (error) { logWarn('复制评论链接失败', error); }
   }
 
   private commentMenuDialogId: number = -1;
@@ -249,7 +247,6 @@ export struct CommentItemComponent {
       alignment: DialogAlignment.Bottom, offset: { dx: 0, dy: 0 }, width: '100%', height: '100%',
       backgroundColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE,
       cornerRadius: 0, autoCancel: true, maskColor: '#55000000',
-      levelMode: LevelMode.EMBEDDED, immersiveMode: ImmersiveMode.EXTEND,
       onDidDisappear: () => { this.commentMenuDialogId = -1; this.commentMenuOpening = false; }
     }).then((id: number) => {
       this.commentMenuDialogId = id;
@@ -322,7 +319,6 @@ export struct CommentItemComponent {
       autoCancel: true,
       // ⭐ 沉浸光感（官方"对话框通道"）：THICK 玻璃 + 无光效（复用面板材质配置）
       backgroundColor: Color.Transparent,
-      systemMaterial: MaterialUtil.sheetMaterial()
     }).then((id: number) => {
       this.commentSelDialogId_ = id;
     }).catch((err: Error) => {

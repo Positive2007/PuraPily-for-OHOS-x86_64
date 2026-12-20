@@ -11,8 +11,7 @@ import { PlaybackViewportFrameCallback } from '../utils/PlaybackViewportFrameCal
 // 大屏：居中的双栏布局，左侧关注列表独立滚动，右侧单列动态流。
 import { logInfo, logWarn, logError } from '../utils/Logger';
 import { getHomeDynamics, getLastHomeDynErrorMsg, getDynUpList, DynUpListData, SpaceDynamicItem, DynVideoInfo, DynImageInfo, DynUpItem, DynTextSegment, prefetchVideoPlayback, setDynamicLike, repostDynamic, CommentLikeResult } from '../api/BilibiliApi';
-import { hdsMaterial, HdsTabs } from '@kit.UIDesignKit';
-import { display, mediaquery, curves, promptAction, uiMaterial } from '@kit.ArkUI';
+import { display, mediaquery, curves, promptAction } from '@kit.ArkUI';
 import { AppNavigation } from '../services/AppNavigation';
 import { HdsMiniBarButton } from '../components/infra/HdsMiniBarButton';
 import { FullImagePreview } from '../components/FullImagePreview';
@@ -102,7 +101,7 @@ function fmtN(n: number): string {
 export struct DynamicsPage {
   @Prop prepareOffscreenRows: boolean = true;
   @StorageLink('pageWallpaperEnabled') pageWallpaperEnabled: boolean = false;
-  @StorageLink('floatingBottomBar') floatingBottomBar: boolean = true;
+  @StorageLink('floatingBottomBar') floatingBottomBar: boolean = false;
   @StorageLink('navIndicatorHeight') navIndicatorHeight: number = 0;
   // 登录状态
   @State isLoggedIn: boolean = (AppStorage.get<string>('biliCookie') ?? '').includes('SESSDATA');
@@ -1639,7 +1638,7 @@ export struct DynamicsPage {
   ReferenceHeader() {
     Stack({ alignContent: Alignment.Center }) {
       NativeHeaderGlass({ surfaceWidth: this.headerMaterialWidth, surfaceHeight: 44 + this.statusBarHeight,
-        materialStyle: uiMaterial.ImmersiveStyle.REGULAR,
+        materialStyle: 'regular',
         scopeId: 'dynamic-header-native-scope' })
       Stack({ alignContent: Alignment.Center }) {
         Row() {

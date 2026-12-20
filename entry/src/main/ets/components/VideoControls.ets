@@ -11,7 +11,7 @@ import { PlayerBottomPlaybackMenu } from './PlayerBottomPlaybackMenu';
 // VideoControls.ets - 视频/直播播放控制组件
 // materialStyle: 0~4 对应 ImmersiveStyle (ULTRA_THIN=0, THIN=1, REGULAR=2, THICK=3, ULTRA_THICK=4)
 import { PlayerStatusSampler } from '../utils/PlayerStatusSampler';
-import { curves, uiMaterial } from '@kit.ArkUI';
+import { curves } from '@kit.ArkUI';
 import { SeekThumb } from '../model/SeekThumb';
 import { MaterialUtil } from '../utils/MaterialUtil';
 import { ImmersiveLightWrapper } from './ImmersiveLightWrapper';
@@ -1945,8 +1945,6 @@ export struct VideoControls {
             radius: this.hintRadius(),
             // ⭐ 显隐动画：淡入淡出（尺寸生长由"卷帘"负责，见 hintGrow）
             transition: this.hintTransition(),
-            colorMode: AnchoredColorMode.FOLLOW_TARGET,
-            systemMaterial: MaterialUtil.pillMaterial(),
           } as CustomPopupOptions)
 
         // ⭐ 长按加速胶囊（同通道，锚点更靠上，radius 18）
@@ -1971,8 +1969,6 @@ export struct VideoControls {
             // ⭐ 显隐 = 淡入淡出（弹层自己不做 scale：它的缩放参照系不是胶囊，方向会随布局乱 —— 见 startHoldPop）；
             //   真正的"原地弹入"由 holdPillShell 的尺寸 + 内容 scale + 锚点补偿完成
             transition: this.hintTransition(),
-            colorMode: AnchoredColorMode.FOLLOW_TARGET,
-            systemMaterial: MaterialUtil.pillMaterial(),
           } as CustomPopupOptions)
 
         // ⭐ 长按涟漪描边（常驻，弹层之外；与胶囊中心重合）

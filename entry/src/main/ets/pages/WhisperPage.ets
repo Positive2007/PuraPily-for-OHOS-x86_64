@@ -1,12 +1,10 @@
 import { PageSurface } from '../components/PageSurface';
-import { GlassMaterial } from '../utils/GlassMaterial';
 import { formatMessageTime } from '../utils/MessageData';
 // WhisperPage.ets — 私聊会话列表页（消息页）
 import { mediaquery, display } from '@kit.ArkUI';
 import { AppNavigation } from '../services/AppNavigation';
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
-import { hdsMaterial } from '@kit.UIDesignKit';
 import { HdsMiniBarButton } from '../components/infra/HdsMiniBarButton';
 import { WhisperChatView } from '../components/WhisperChatView';
 import { logInfo, logWarn, logError, errMsg } from '../utils/Logger';
@@ -598,8 +596,6 @@ export struct WhisperPage {
                         barWidth: 40,
                         barHeight: 40,
                         contentPadding: 4,
-                        materialType: GlassMaterial.hdsType(),
-                        materialLevel: GlassMaterial.hdsLevel(true),
                         barOverlap: true,
                         barPosition: BarPosition.End,
                         // ⚠️ 必须走组件自带 onTabBarClick：HdsTabs 会消费图标区域的点击事件，

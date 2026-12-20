@@ -16,8 +16,7 @@ import { SearchCardEntrance } from '../components/SearchCardEntrance';
 import { HomeEntranceRows } from '../utils/HomeEntranceRows';
 import { VideoCardFeedback } from '../services/VideoCardFeedback';
 import { RecommendFilterService } from '../services/RecommendFilterService';
-import { curves, display, LazyColumnLayout, LazyColumnLayoutAttribute, LazyVWaterFlowLayout,
-  LazyVWaterFlowLayoutAttribute, LengthMetrics } from '@kit.ArkUI';
+import { curves, display, LengthMetrics } from '@kit.ArkUI';
 import { FirstScreenDataSource } from '../model/FirstScreenDataSource';
 import { resizeImageUrl } from '../utils/ImageUrl';
 import { logInfo, logWarn, logError } from '../utils/Logger';
@@ -33,7 +32,6 @@ import { VibrateUtils } from '../utils/VibrateUtils';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { ImmersiveLightWrapper } from '../components/ImmersiveLightWrapper';
 import { HdsMiniBarButton } from '../components/infra/HdsMiniBarButton';
-import { HdsTabs } from '@kit.UIDesignKit';
 import { StatusBarUtils } from '../utils/StatusBarUtils';
 import { HomeBarScrollTracker } from '../utils/HomeBarScrollTracker';
 import { BiliLinkParser } from '../utils/BiliLinkParser';
@@ -1335,14 +1333,14 @@ export struct SearchPage {
         .transition(TransitionEffect.translate({ x: -this.currentWindowW }) /* MOTION-EXEMPT: 裸 TransitionEffect 无 AnimateParam 对象，补动画参数会改默认时长，须真机确认 */)
       } else {
         Scroll(this.scroller) {
-          LazyColumnLayout() {
+          Column() {
             // 顶部占位恒定为「搜索栏 + 筛选栏整高」：筛选栏收起时，列表整体上移补齐这段空间，
             // 不再让占位跟着高度变化（本页高度类变更拿不到补间，会留下一条空白并单帧跳变）。
             Column()
               .width('100%')
               .height((this.hideStatusBar ? 0 : this.globalStatusBarHeight) + this.SEARCH_BAR_SPACER +
                 this.SEARCH_BAR_STACK_HEIGHT + this.getResultOptionsFullHeight())
-            LazyColumnLayout() {
+            Column() {
               // ────────── 直播搜索结果 — 主播区（折叠/展开） ──────────
               if (!this.showSkeleton && this.activeTab === 'live_user' && this.liveStreamers.length > 0) {
                 Column() {
@@ -1422,45 +1420,47 @@ export struct SearchPage {
               }
 
               // 骨架与真实条目沿用同一个瀑布流，结果到达时只换数据节点。
-              LazyVWaterFlowLayout() {
+              // API 23 没有 LazyVWaterFlowLayout（API 26 的懒加载瀑布流布局），降级为 Flex 换行 + 百分比列宽。
+              Flex({ wrap: FlexWrap.Wrap }) {
                 if (this.showSkeleton) {
                   ForEach([0, 1, 2, 3, 4], (index: number) => {
-                    Stack() { this.SkeletonCard(index) }.width('100%')
+                    Column() {
+                      Stack() { this.SkeletonCard(index) }.width('100%')
+                    }.width(this.resultColumnCount() >= 3 ? '33.33%' : (this.resultColumnCount() === 2 ? '50%' : '100%'))
+                      .padding({ left: this.cardListMargin / 2, right: this.cardListMargin / 2, bottom: this.cardListMargin })
                   }, (index: number) => index.toString())
                 } else {
                   LazyForEach(this.resultDataSource, (item: RecommendItem, index: number) => {
-                    SearchCardEntrance({
-                      cardKey: this.activeTab + ':' + item.id,
-                      entranceRows: this.resultEntranceRows,
-                      cellIndex: index,
-                      rowColumns: this.resultColumnCount(),
-                      revealedCardIds: this.revealedResultCardIds
-                    }) {
-                      Stack() {
-                        if (this.activeTab === 'video') {
-                          this.VideoCard(item, index)
-                        } else if (this.activeTab === 'bili_user') {
-                          this.UserCard(item)
-                        } else if (this.activeTab === 'article') {
-                          this.ArticleSearchCard(item)
-                        } else if (this.activeTab === 'live_user') {
-                          this.LiveSearchCard(item)
-                        } else if (this.activeTab === 'media_bangumi' || this.activeTab === 'media_ft') {
-                          this.VideoCard(item, index)
-                        } else {
-                          this.LiveSearchCard(item)
-                        }
-                      }.width('100%')
-                    }
+                    Column() {
+                      SearchCardEntrance({
+                        cardKey: this.activeTab + ':' + item.id,
+                        entranceRows: this.resultEntranceRows,
+                        cellIndex: index,
+                        rowColumns: this.resultColumnCount(),
+                        revealedCardIds: this.revealedResultCardIds
+                      }) {
+                        Stack() {
+                          if (this.activeTab === 'video') {
+                            this.VideoCard(item, index)
+                          } else if (this.activeTab === 'bili_user') {
+                            this.UserCard(item)
+                          } else if (this.activeTab === 'article') {
+                            this.ArticleSearchCard(item)
+                          } else if (this.activeTab === 'live_user') {
+                            this.LiveSearchCard(item)
+                          } else if (this.activeTab === 'media_bangumi' || this.activeTab === 'media_ft') {
+                            this.VideoCard(item, index)
+                          } else {
+                            this.LiveSearchCard(item)
+                          }
+                        }.width('100%')
+                      }
+                    }.width(this.resultColumnCount() >= 3 ? '33.33%' : (this.resultColumnCount() === 2 ? '50%' : '100%'))
+                      .padding({ left: this.cardListMargin / 2, right: this.cardListMargin / 2, bottom: this.cardListMargin })
                   }, (item: RecommendItem, index: number) => this.activeTab + ':' + item.id + ':' + index)
                 }
               }
-              .columnsTemplate(this.activeTab === 'live_user'
-                ? (this.isLandscape ? '1fr 1fr 1fr' : '1fr 1fr')
-                : (this.isLandscape ? '1fr 1fr' : '1fr'))
-              .columnsGap(LengthMetrics.vp(this.cardListMargin))
-              .rowsGap(LengthMetrics.vp(this.activeTab === 'video' || this.activeTab === 'media_bangumi' || this.activeTab === 'media_ft'
-                ? 0 : (this.activeTab === 'bili_user' || this.activeTab === 'article' ? Math.max(8, this.cardListMargin) : this.cardListMargin)))
+              .width('100%')
               .padding({ left: 14, right: 14, top: 4 })
               .backgroundColor('transparent')
 
@@ -1581,31 +1581,16 @@ export struct SearchPage {
 
               // 中间搜索输入框（占据剩余宽度）
               Row() {
-                HdsTabs() {
-                  TabContent()
-                    .tabBar(this.searchInputBar())
-                    .backgroundColor(Color.Transparent)
+                // API 23（KaihongOS）没有 HdsTabs barFloatingStyle 系统材质：改为普通 Row 胶囊 + 磨砂 + 半透明底色
+                Row() {
+                  this.searchInputBar()
                 }
-                .barWidth(this.searchInputBarW)
-                .barHeight(40)
-                .barOverlap(true)
-                .barPosition(BarPosition.End)
-                .barFloatingStyle({
-                  gradientMask: {
-                    maskColor: Color.Transparent
-                  },
-                  barBottomMargin: 0,
-                  systemMaterialEffect: {
-                    materialType: GlassMaterial.hdsType(),
-                    materialLevel: GlassMaterial.hdsLevel()
-                  }
-                })
-                .scrollable(false)
-                .animationDuration(0)
-                .backgroundColor(Color.Transparent)
                 .width(this.searchInputBarW)
                 .height(40)
-                .clip(false)
+                .borderRadius(20)
+                .backgroundBlurStyle(GlassMaterial.fallbackBlur('control'))
+                .backgroundColor(GlassMaterial.fallbackColor('control', this.isDarkMode))
+                .clip(true)
               }
               .layoutWeight(1)
               .justifyContent(FlexAlign.Center)

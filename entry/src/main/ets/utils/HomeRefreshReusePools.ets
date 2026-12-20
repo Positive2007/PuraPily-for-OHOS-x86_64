@@ -1,5 +1,6 @@
 import { FrameCallback } from '@ohos.arkui.UIContext';
-import { IReusableInfo, UIContext } from '@kit.ArkUI';
+import { UIContext } from '@kit.ArkUI';
+import { KaiReusableInfo } from './KaiCompat';
 
 const QUIET_MS: number = 1500;
 const BATCH_SIZE: number = 3;
@@ -7,11 +8,11 @@ const BATCH_INTERVAL_MS: number = 80;
 const IDLE_BUDGET_NS: number = 5_000_000;
 
 class RefreshPoolState {
-  pool: IReusableInfo;
+  pool: KaiReusableInfo;
   capacity: number;
   pending: boolean = false;
 
-  constructor(pool: IReusableInfo) {
+  constructor(pool: KaiReusableInfo) {
     this.pool = pool;
     this.capacity = pool.maxCount;
   }
@@ -53,7 +54,7 @@ export class HomeRefreshReusePools {
     HomeRefreshReusePools.instances.add(this);
   }
 
-  register(channel: number, pool?: IReusableInfo): void {
+  register(channel: number, pool?: KaiReusableInfo): void {
     this.interrupt();
     if (pool) this.pools.set(channel, new RefreshPoolState(pool));
     else this.pools.delete(channel);

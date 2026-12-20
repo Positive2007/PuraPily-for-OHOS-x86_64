@@ -1,4 +1,5 @@
 import { UIContext, window } from '@kit.ArkUI';
+import { isPcLikeDevice } from './PcDevice';
 
 /** Window notifications own rotation geometry; layout callbacks only provide a fallback. */
 export class WindowViewport {
@@ -27,6 +28,11 @@ export class WindowViewport {
     this.mainWindow = mainWindow;
     const listener = (size: window.Size): void => {
       if (this.closed || this.mainWindow !== mainWindow || this.sizeListener !== listener) return;
+      if (isPcLikeDevice()) {
+        // PC 自由窗口：windowSizeChange 给的是含标题栏的窗口尺寸，改读可绘制区避免底部被裁。
+        this.refresh();
+        return;
+      }
       this.publishPixels(size.width, size.height);
     };
     this.sizeListener = listener;
@@ -36,7 +42,15 @@ export class WindowViewport {
 
   refresh(): void {
     if (!this.mainWindow || this.closed) return;
-    const rect = this.mainWindow.getWindowProperties().windowRect;
+    const props = this.mainWindow.getWindowProperties();
+    const rect = props.windowRect;
+    if (isPcLikeDevice()) {
+      const drawable = props.drawableRect;
+      if (drawable && drawable.width > 0 && drawable.height > 0) {
+        this.publishPixels(drawable.width, drawable.height);
+        return;
+      }
+    }
     this.publishPixels(rect.width, rect.height);
   }
 

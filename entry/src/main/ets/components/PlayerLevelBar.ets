@@ -1,4 +1,3 @@
-import { uiMaterial } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { NativeSlider } from '../controlcenter/components/NativeSlider';
 import { AdjustmentMotion } from '../controlcenter/model/AdjustmentMotion';
@@ -50,7 +49,7 @@ export struct PlayerLevelBar {
       WithTheme({ colorMode: ThemeColorMode.DARK }) {
         Navigation() { Column().height(0) }
           .title({ builder: this.status, height: 216 },
-            { backgroundColor: Color.Transparent, systemMaterial: uiMaterial.Material.empty })
+            { backgroundColor: Color.Transparent })
           .titleMode(NavigationTitleMode.Mini).hideBackButton(true).hideToolBar(true)
           .mode(NavigationMode.Stack)
           .width(136).height(216).backgroundColor(Color.Transparent)

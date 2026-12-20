@@ -1,7 +1,7 @@
-import { uiEffect } from '@kit.ArkGraphics2D';
-import { deviceInfo } from '@kit.BasicServicesKit';
 import { display } from '@kit.ArkUI';
+import { uiEffect } from '@kit.ArkGraphics2D';
 import { logWarn } from './Logger';
+import { apiAvailable } from './KaiCompat';
 
 export class PlaybackHdrHeadroom {
   private displayId: number = -1;
@@ -20,7 +20,7 @@ export class PlaybackHdrHeadroom {
   };
 
   start(update: (headroom: number, sdrNits: number) => void): void {
-    if (this.subscribed || !deviceInfo.apiAvailable(24)) return;
+    if (this.subscribed || !apiAvailable(24)) return;
     try {
       this.update = update;
       this.displayId = display.getDefaultDisplaySync().id;
@@ -48,18 +48,10 @@ export function playbackHdrUiRatio(quality: number, headroom: number): number {
   return Math.round(Math.max(1, Math.min(4, headroom)) * 100) / 100;
 }
 
-let cachedRatio: number = 1;
-let cachedFilter: uiEffect.Filter | undefined = undefined;
-
-export function playbackHdrUiFilter(ratio: number): uiEffect.Filter | undefined {
-  if (!deviceInfo.apiAvailable(24) || !Number.isFinite(ratio) || ratio <= 1) return undefined;
-  if (cachedFilter && cachedRatio === ratio) return cachedFilter;
-  try {
-    cachedFilter = uiEffect.createFilter().hdrBrightnessRatio(ratio);
-    cachedRatio = ratio;
-    return cachedFilter;
-  } catch (error) {
-    console.warn('[PlaybackHdrUi] HDR UI filter unavailable: ' + JSON.stringify(error));
-    return undefined;
-  }
+/**
+ * API 23（KaihongOS）没有 uiEffect.Filter.hdrBrightnessRatio（API 26 才支持）：
+ * 不再对控件做 HDR 亮度提亮，恒返回 undefined（控件保持原亮度）。
+ */
+export function playbackHdrUiFilter(_ratio: number): uiEffect.Filter | undefined {
+  return undefined;
 }

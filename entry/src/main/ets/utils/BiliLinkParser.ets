@@ -1,6 +1,6 @@
 import { redactPrivateLog } from './PrivacyLog';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { rcp } from '@kit.RemoteCommunicationKit';
+import { http } from '@kit.NetworkKit';
 import { url } from '@kit.ArkTS';
 import { loginHeaderValues } from './LoginCookie';
 
@@ -32,18 +32,30 @@ export class BiliLinkParser {
   static async resolveShortLinks(result: BiliLinkResult | null, current: () => boolean): Promise<BiliLinkResult | null> {
     for (let hop = 0; result?.page === '__shortlink__' && hop < 4 && current(); hop++) {
       const shortUrl = result.params['url'] as string;
-      const session = rcp.createSession({
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        requestConfiguration: { transfer: { autoRedirect: false, timeout: { connectMs: 5000, transferMs: 5000 } } }
-      });
+      // API 23（KaihongOS）没有 @kit.RemoteCommunicationKit（rcp）：改用 @kit.NetworkKit 的 http 请求。
+      // http 默认自动跟随重定向，这里通过 maxLimit/expectDataType 只取响应头；若系统已自动跟随则直接解析最终 URL。
+      const request = http.createHttp();
       try {
-        const response = await session.get(shortUrl);
-        if (response.statusCode < 300 || response.statusCode >= 400) return null;
-        const location = loginHeaderValues(response.headers as Record<string, Object>, 'location')[0];
-        if (!location) return null;
-        result = BiliLinkParser.parse(new url.URL(location, shortUrl).href.split('#')[0]);
+        const response = await request.request(shortUrl, {
+          method: http.RequestMethod.GET,
+          header: { 'User-Agent': 'Mozilla/5.0' },
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 5000,
+          readTimeout: 5000,
+          usingCache: false
+        });
+        const location = loginHeaderValues(response.header as Record<string, Object>, 'location')[0];
+        if (location) {
+          result = BiliLinkParser.parse(new url.URL(location, shortUrl).href.split('#')[0]);
+        } else {
+          const finalUrl = response.result as string;
+          result = response.responseCode >= 200 && response.responseCode < 400 && typeof finalUrl === 'string'
+            ? BiliLinkParser.parse(finalUrl.split('#')[0]) : null;
+        }
+      } catch (_e) {
+        return null;
       } finally {
-        session.close();
+        request.destroy();
       }
     }
     return current() && result?.page !== '__shortlink__' ? result : null;

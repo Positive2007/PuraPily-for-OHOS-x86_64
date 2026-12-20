@@ -1,8 +1,10 @@
-import { HdsNavigation, HdsNavigationTitleMode, DividerShowType } from '@kit.UIDesignKit';
-import { LengthMetrics } from '@kit.ArkUI';
-import { gradientTitleBarStyle } from '../utils/HeaderStyle';
+import { GlassMaterial } from '../utils/GlassMaterial';
 
-/** The same HDS title renderer and style used by WatchHistoryPage. */
+/**
+ * 顶栏背景模糊层（API 23 降级版）。
+ * 原实现使用 @kit.UIDesignKit 的 HdsNavigation 渐变模糊标题栏（GRADIENT_BLUR）；
+ * API 23（KaihongOS）没有 UIDesignKit，改为普通 Stack + 系统磨砂 + 半透明底色。
+ */
 @Component
 export struct HistoryHeaderBlur {
   @Prop surfaceWidth: number = 0;
@@ -10,22 +12,10 @@ export struct HistoryHeaderBlur {
   @StorageLink('isDarkMode') dark: boolean = true;
 
   build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      HdsNavigation() { Column().height(0) }
-        .id('history-header-blur')
-        .titleBar({
-          avoidLayoutSafeArea: true,
-          padding: { start: LengthMetrics.vp(0), end: LengthMetrics.vp(0) },
-          style: gradientTitleBarStyle(this.dark),
-          content: { title: { mainTitle: '' }, divider: { showType: DividerShowType.OFF } }
-        })
-        .titleMode(HdsNavigationTitleMode.MINI).hideBackButton(true)
-        .mode(NavigationMode.Stack)
-        // Keep rendering space for the native fade; HeaderStyle controls its visible range.
-        .width(this.surfaceWidth).height(this.surfaceHeight + 64).clip(false)
-        .backgroundColor(Color.Transparent)
-        .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
-    }.width(this.surfaceWidth).height(this.surfaceHeight).clip(false)
+    Stack()
+      .width(this.surfaceWidth).height(this.surfaceHeight)
+      .backgroundBlurStyle(GlassMaterial.fallbackBlur('header'))
+      .backgroundColor(GlassMaterial.fallbackColor('header', this.dark))
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
   }
 }

@@ -2,169 +2,181 @@
 
 <img src="AppScope/resources/base/media/app_icon_v5.png" width="112" alt="PuraPily 图标" />
 
-# PuraPily
+# PuraPily for OHOS x86_64
 
-使用 ArkTS / ArkUI 开发的 HarmonyOS 原生哔哩哔哩第三方客户端
+使用 ArkTS / ArkUI 开发的哔哩哔哩第三方客户端 **PuraPily** 的 **OpenHarmony API 23 / 开鸿（KaihongOS）x86_64** 适配分支
 
-沉浸光感 · 刷新率锁定 · ijkplayer · 悬浮底栏 · 自定义壁纸
+基于上游 [aryue/PuraPily](https://github.com/aryue/PuraPily) v2.7.5 源码移植 · 遵循 GNU GPL v3
 
-[项目主页](https://github.com/aryue/PuraPily) · [下载](https://github.com/aryue/PuraPily/releases) · [反馈与建议](https://github.com/aryue/PuraPily/issues)
+[上游项目](https://github.com/aryue/PuraPily) · [适配报告](docs/API23_ADAPTATION_REPORT.md) · [许可证](LICENSE)
 
 </div>
 
-## 简介
+---
 
-PuraPily 面向 HarmonyOS，提供视频、直播、番剧、动态与个人空间等浏览和播放功能，围绕原生材质、手势切换和横竖屏布局持续打磨体验。
+## 这个仓库是什么
 
-项目仍在开发中，以下为当前源码已接入的主要功能。具体可用性取决于设备、系统版本、账号权限及接口返回；实验功能可能随版本调整。
+上游 PuraPily 面向 HarmonyOS（API 26 / HarmonyOS 7.0.0，arm64-v8a）。本仓库把它的源码适配到 **OpenHarmony API 23 SDK（6.1.0.32）**，使其可以：
 
-## 适配平台
+- 用 **OpenHarmony API 23 SDK** 从源码编译（`compileSdkVersion / targetSdkVersion / compatibleSdkVersion = 23`，`runtimeOS = OpenHarmony`）；
+- 在 **开鸿（KaihongOS）x86_64 PC（2in1）** 上安装运行，并针对 PC 形态修复窗口、布局、键鼠交互问题；
+- 产物 `deviceTypes = ["default", "tablet", "2in1"]`，同时保留 `x86_64` 与 `arm64-v8a` 原生库。
 
-| 项目 | 当前配置                                   |
-| --- |----------------------------------------|
-| 系统 | HarmonyOS                              |
-| 最低兼容版本 | HarmonyOS 7.0.0（API 26，以工程配置为准）        |
-| 编译 / 目标 SDK | 26.0.0                                 |
-| 原生库架构 | arm64-v8a                              |
-| 界面 | 基于Pura X View 和MatePad Mini 适配，其余机型未测试 |
+适配过程中删除/降级了 API 23 上不存在或属于 HMS 专属的接口，完整清单（缺失接口 → 影响功能 → 替换方式）见 [docs/API23_ADAPTATION_REPORT.md](docs/API23_ADAPTATION_REPORT.md)。
 
-## 功能
+## 当前版本
 
-### 外观与系统体验
+| 项目 | 值 |
+| --- | --- |
+| 应用版本 | **2.7.8**（`versionCode 2007008`） |
+| 包名 | `com.pura.pili`（与上游一致） |
+| 基线 | 上游 `aryue/PuraPily` v2.7.5（`versionCode 2007005`） |
+| 编译 SDK | OpenHarmony API 23（6.1.0.32） |
+| 目标平台 | 开鸿 / OpenHarmony x86_64（PC 2in1、平板、default） |
+| 许可证 | GPL-3.0-only |
 
-- [x] 悬浮底栏、智感握姿
-- [x] 自定义壁纸，横竖屏不同构图
-- [x] 沉浸光感卡片，可调材质厚度
-- [x] 持续请求指导刷新率，防止未触摸时锁60Hz
-- [x] 音量 / 亮度调节条的液面、粒子与弹性形变效果(仿控制中心)
-- [x] 按实际音频输出路由切换扬声器 / 耳机图标
-- [x] 横屏播放可调节布局
+> 安装包在 [Releases](../../releases) 中提供：
+> `PuraPily-2.7.8-kaihong-api23-signed.hap`（已用调试证书签名，可直接 `hdc install`）与 `-unsigned.hap`（需自行签名）。
+> 由于包名与上游相同，本分支会**覆盖安装/替换**设备上已有的官方版 PuraPily，两者不能共存。
 
-### 实验功能
+## 更新日志
 
-- **IJK 双轨直连播放内核**：可在设置中选择；适用内容及回退路径见 [IJK 构建与行为说明](scripts/ijk-dual-lab/README.md)。
+### v2.7.8（当前）
 
-### 首页与内容发现
+- **侧栏收起后，展开按钮默认隐藏**：仅在鼠标移到窗口边缘热区时淡入显示（`onHover`，150ms 过渡），移开后消失；触屏设备可直接点击边缘热区展开。
+- **未收起时的收起按钮不再遮挡视频**：分隔线中点的圆形 `›` 按钮整体移入侧栏一侧（左缘贴分隔线），与播放器画面零重叠；点击命中区域同步移动，收起/展开行为不变。
 
-- [x] 直播、推荐、热门、分区、番剧、影视频道
-- [x] App / Web 推荐源
-- [x] 分区导航、排行榜及分页加载
-- [x] 搜索历史、搜索发现与搜索筛选
+### v2.7.7
 
-### 视频播放
+- 横屏分栏分隔线手柄处新增圆形按钮：点击可收起 / 展开右侧「简介 / 评论 / 相关视频」面板。收起后播放区铺满应用窗口，保留窗口标题栏与任务栏，实现**非全屏沉浸观看**；分隔线拖动调节宽度不受影响。
 
-- [x] 普通播放、横屏全屏与竖屏连刷
-- [x] 清晰度、倍速、播放比例与字幕选择
-- [x] 弹幕显示、发送及样式设置
-- [x] 手势调节进度、音量与亮度，长按倍速播放
-- [x] 播放进度记忆、分 P 与合集选集
-- [x] 点赞、投币、收藏与稍后再看
-- [x] 相关推荐、评论、楼中楼回复及对话查看
-- [x] 后台播放、定时关闭与系统投屏入口
-- [x] 系统级 PiP 小窗，支持跨页面及返回桌面后继续播放
-- [x] 离线缓存、任务暂停 / 继续、缓存管理与本地播放
+### v2.7.6
 
-画质、字幕、音视频规格及投屏能力以当前内容、账号权限和设备支持为准。
+针对开鸿 API 23 PC（2in1）真机反馈的修复：
 
-### 直播
+1. 「设置 → 外观与交互 → 悬浮底栏」默认值改为**关闭**（仍可手动开启）。
+2. 修复启动默认沉浸式全屏导致顶栏收起、底栏被任务栏遮挡的问题（PC 上不再调用 `setWindowLayoutFullScreen(true)`，跳过系统栏/方向锁定相关调用，状态栏高度置 0）。
+3. 修复播放页底部控件被裁切：PC 窗口改用 `drawableRect`（不含标题栏）计算页面尺寸。
+4. 修复播放器上方出现未利用黑条（日间/深色模式）：PC 上 `referenceSafeTop()` 返回 0。
+5. 播放页支持**空格键**暂停/继续、鼠标双击暂停/继续；全屏改为**真正的窗口全屏**（`maximize(ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER)` / `recover()`），并支持 **ESC 键**退出全屏。
 
-- [x] 直播推荐与直播间播放
-- [x] 上下滑动切换直播间
-- [x] 直播弹幕信息区，切房时隔离消息
-- [x] 单击显隐主播、标题、弹幕及操作信息
-- [x] 按实际直播流提供画质选项
-- [x] 竖屏直播完整显示 / 裁切铺满及生效范围设置
-- [x] 后台播放与系统分享
+### v2.7.5-kaihong（API 23 首版适配）
 
-### 动态与个人空间
+- 所有 API 26 专属 ArkUI 材质 / 组件（`uiMaterial`、`systemMaterial`、`LazyColumnLayout`、`LazyVWaterFlowLayout`、组件复用池等）降级为 `backgroundBlurStyle` + 半透明底色或 `Column` / `Flex` 布局。
+- 移除 HMS 专属 Kit：`UIDesignKit`（`HdsNavigation` / `HdsTabs` / `hdsMaterial`）、`ShareKit`（分享面板 → 剪贴板「复制链接」）、`NearLinkKit`（星闪设备）、`RemoteCommunicationKit`（`rcp` → `http`）。
+- 移除 API 23 不存在的权限与接口：`HDR_BRIGHTNESS`（HDR 界面提亮）、`ACCESS_NEARLINK`、`onSystemConfigurationUpdated`（运行中实时跟随系统字号）、`declareDeviceTypesCompatibility`。
+- 编译配置切换到 OpenHarmony API 23 SDK，`runtimeOS: OpenHarmony`。
 
-- [x] 动态信息流、图文动态及转发内容查看
-- [x] 视频投稿直接进入播放页
-- [x] 动态详情、点赞、转发、评论与子评论回复
-- [x] 动态详情竖屏单栏、横屏正文 / 评论双栏
-- [x] UP 主资料、投稿与动态浏览，关注 / 取消关注
-- [x] UP 空间内同时搜索该用户的视频与动态
+## 与上游相比的行为差异
 
-### 账号与消息
+| 项目 | 上游（HarmonyOS API 26） | 本分支（OpenHarmony API 23） |
+| --- | --- | --- |
+| 界面材质 | 沉浸光感 / 系统材质 | 系统磨砂 + 半透明底色（外观更朴素，功能不变） |
+| 分享 | 系统分享面板 | 视频/直播/评论改为复制链接；图片仅保存到相册 |
+| 星闪（NearLink）耳机 | 支持读取与对照 | 已移除（蓝牙功能保留） |
+| HDR 视频界面提亮 | 支持 | 不额外提亮 |
+| 搜索 / 直播长列表 | API 26 懒加载布局 | `Column` / `Flex` 换行（非懒加载，长列表性能下降） |
+| 运行中系统字号变化 | 实时跟随 | 仅启动/切换时对齐一次 |
+| 悬浮底栏默认值 | 开启 | 关闭（PC 操作习惯） |
+| PC（2in1）窗口 | 移动端沉浸式 | 常规窗口 + 真窗口全屏、空格/ESC/双击、可收起侧栏 |
 
-- [x] Web 扫码、TV 扫码与网页登录
-- [x] 观看历史、收藏夹与稍后再看
-- [x] 站内私信、消息与通知查看
-- [x] 评论点赞、回复、复制、举报与黑名单入口
+## 构建
 
+### 环境要求
 
-## 下载与安装
+- DevEco Studio（自带 hvigor、node、ohpm）
+- **OpenHarmony API 23 SDK**（6.1.0.32；本分支的 `compileSdkVersion` / `targetSdkVersion` / `compatibleSdkVersion` 均为 `"23"`，`runtimeOS` 为 `"OpenHarmony"`）
+- 工程 `local.properties` 指向 SDK 根目录，例如：
 
-拉取源码自行编译。
+  ```properties
+  sdk.dir=E:/Users/iGame16/AppData/Local
+  ```
 
+  该目录下需存在 `23/`（OpenHarmony API 23 SDK，`ets/oh-uni-package.json` 中 `apiVersion: 23`、`version: 6.1.0.32`）。
 
-## 本地构建
+### 配置工程
 
-### 环境准备
-
-- DevEco Studio
-- 签名配置。
-
-### 构建步骤
-
-1. 克隆仓库，并使用 DevEco Studio 打开项目根目录。
+1. 复制构建配置模板：
 
    ```bash
-   git clone https://github.com/aryue/PuraPily.git
-   cd PuraPily
+   cp build-profile.json5.kaihong.example build-profile.json5
    ```
 
-2. 在 DevEco Studio 中同步依赖，或在已配置 OHPM 的终端执行：
+2. 签名（二选一）：
+   - 用 DevEco Studio 打开工程，在 **File → Project Structure → Signing Configs** 中登录华为账号自动签名；
+   - 或自行准备证书 / Profile / 密钥库，在 `build-profile.json5` 的 `app.signingConfigs` 中填写。
+   - 不配置签名也能构建出 `entry-default-unsigned.hap`，但需自行签名后才能安装。
 
-   ```bash
-   ohpm install
-   ```
-
-3. 在 DevEco Studio 的项目签名配置中生成并使用自己的证书、Profile 和密钥库。仓库中的 `build-profile.json5` 不包含签名配置；本地生成的签名路径和凭据请勿提交。
-4. 确认 `entry/libs` 中存在 `ijkplayer-2.0.13-purapily.har`，以及对应架构的 `libpurapily_ijk.so`。
-5. 通过 DevEco Studio 的运行或构建入口生成 HAP，并安装到目标设备。
-
-如果需要重建 IJK 原生库，请按 [IJK 双轨播放原生构建文档](scripts/ijk-dual-lab/README.md) 准备指定版本的源码及工具链。更新本地 HAR 后，需要重新同步依赖。
-
-## 发版
-
-在已同步 `origin/main` 的 `main` 分支准备发版。发版提交只包含 `AppScope/app.json5`，该文件需要没有未提交改动。其他文件的本地改动和暂存内容可以保留。说明文件可以在仓库内或仓库外编辑，当前正文会写入 annotated tag 并用于 GitHub Release。
+### 命令行构建（Windows / PowerShell 示例）
 
 ```powershell
-scripts\release.cmd --dry-run 2.1.2 ..\release-notes.md
-scripts\release.cmd 2.1.2 ..\release-notes.md
+Set-Location <本仓库目录>
+$env:NODE_OPTIONS = ""
+$env:DEVECO_SDK_HOME = "D:\Program Files\Huawei\DevEco Studio_1\sdk"
+$env:PATH = "D:\Program Files\Huawei\DevEco Studio_1\jbr\bin;D:\Program Files\Huawei\DevEco Studio_1\tools\node;" + $env:PATH
+
+node "D:\Program Files\Huawei\DevEco Studio_1\tools\hvigor\bin\hvigorw.js" `
+  --mode module -p product=default -p module=entry@default -p buildMode=release `
+  assembleHap --analyze=false --no-daemon
 ```
 
-Windows 入口需要 Git for Windows。Git Bash 或 Linux 可用 `bash scripts/release.sh` 加同样的参数。预检会核对版本、远端分支和 tag，并显示说明预览。正式执行会更新 `AppScope/app.json5`，创建发版提交和 tag，再一次推送两者。
+构建产物位于 `entry/build/default/outputs/default/`：
 
-推送版本 tag 后，`Build Unsigned HAP` 会构建并发布未签名 HAP、SHA-256 校验文件和构建信息。手动运行 workflow 默认只构建，勾选发布后的分支构建会创建预发布。
+- `entry-default-signed.hap`（配置了 `signingConfigs` 时生成）
+- `entry-default-unsigned.hap`
 
-## 反馈与贡献
+> 请直接使用 hvigor 产出的 HAP，不要重新压缩/改写包结构：`resources.index` 依赖包内条目的物理偏移，整包重压可能导致安装后桌面找不到应用。
 
-欢迎通过 [Issues](https://github.com/aryue/PuraPily/issues) 提交问题或功能建议，也欢迎提交 Pull Request。
+## 安装
 
-反馈问题时请尽量附上应用版本、设备型号、系统版本、复现步骤，以及必要的截图或录屏。播放问题可补充内容链接、所选清晰度和播放内核。诊断日志可从应用设置的关于页面导出或分享；提交前请检查并移除账号凭据等个人信息。
+```bash
+# 首次安装（signed 包）
+hdc install PuraPily-2.7.8-kaihong-api23-signed.hap
 
-## 声明
+# 覆盖安装升级（本分支每个版本 versionCode 递增）
+hdc install -r PuraPily-2.7.8-kaihong-api23-signed.hap
+```
 
-PuraPily 是非官方第三方客户端，与哔哩哔哩官方无隶属关系。项目用于学习、研究与交流，不提供付费内容或账号权限的绕过能力。视频、图片、文字及相关商标的权利归各自权利人所有。
+- `unsigned` 包需要先用自己的证书签名（`hap-sign-tool` 或 DevEco 的签名能力）。
+- 包名固定为 `com.pura.pili`，覆盖安装会替换设备上同包名的应用。
 
-本项目未授权任何第三方以 PuraPily 名义分发安装包。官方发布渠道仅为本仓库与 Releases 页面；从其它渠道获取的安装包、修改版或所谓「内部版」均与本项目无关。
+## 验证情况与已知限制
 
-## 开源许可
+- 本分支的界面与交互改动在 **MateBook Pro 模拟器（2in1，HarmonyOS 7.0.0 / API 26，x86_64）** 上完成验证：安装启动、首页、设置、视频播放页分栏、真窗口全屏 / ESC 退出、空格与双击暂停、侧栏收起与悬停展开按钮等均正常，无 jscrash。
+- 源码已用 **OpenHarmony API 23 SDK** 编译通过（`BUILD SUCCESSFUL`），编译期不再引用任何 API 23 中不存在的 Kit / 符号。
+- 模拟器系统为 API 26，与开鸿 API 23 仍有差异：**无法验证开鸿真机上的模块缺失**（如 `MediaKit`、`ArkWeb`、`FormKit`、`NotificationKit`、`BackgroundTasksKit`、`SensorServiceKit`、`IPCKit`、`MultimodalAwarenessKit` 等未在开鸿真机逐一实测）。若真机启动日志提示某模块缺失，需要在启动链做动态导入或降级。
+- 直播、番剧、登录（WebView）、离线缓存等依赖上述模块的功能，建议在开鸿真机上按需回归。
 
-Copyright (C) 2026 本项目作者
+## 目录结构
 
-本仓库代码采用 [GNU General Public License v3.0](LICENSE)（SPDX 标识：`GPL-3.0-only`）。
+```
+.
+├── AppScope/                    应用级配置（bundleName、版本号、图标）
+├── entry/
+│   ├── build-profile.json5      模块构建配置（native abiFilters: arm64-v8a / x86_64）
+│   ├── libs/                    ijkplayer HAR 与 x86_64 / arm64-v8a 原生库
+│   └── src/main/
+│       ├── ets/
+│       │   ├── utils/PcDevice.ets       PC（2in1）形态判断
+│       │   ├── utils/KaiCompat.ets      API 23 兼容占位（apiAvailable、KaiReusableInfo）
+│       │   ├── utils/GlassMaterial.ets  材质降级实现
+│       │   ├── components/SplitPaneLayout.ets  分栏布局与侧栏收起/展开按钮
+│       │   └── pages/VideoPlayerPage.ets       播放页（PC 全屏、键盘、侧栏收起）
+│       └── module.json5         模块配置（deviceTypes: default / tablet / 2in1）
+├── docs/API23_ADAPTATION_REPORT.md   适配报告（缺失 API 对照表 + 各版本改动与验证）
+├── build-profile.json5.kaihong.example   OpenHarmony API 23 构建配置模板
+├── THIRD_PARTY_NOTICES.md       第三方声明
+└── LICENSE                      GNU GPL v3
+```
 
-依据 GPL-3.0，分发本项目的二进制文件（例如编译好的 HAP）时，须同时向接收者提供对应版本的完整源码。源码托管在 [GitHub 仓库](https://github.com/aryue/PuraPily)，每个发布版本都有对应的提交记录与 tag，[Releases](https://github.com/aryue/PuraPily/releases) 页面提供源码归档；构建所需的工程配置、原生库重建脚本与打包步骤均包含在本仓库内，见上文「本地构建」。
+## 许可证与来源说明
 
-第三方组件及其许可的完整声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；其中 IJK / FFmpeg / SDL 相关说明、许可证保留与重建方式见 [原生构建文档](scripts/ijk-dual-lab/README.md) 及 HAR 内的 LICENSE、NOTICE、README.OpenSource。
+- 本项目是 [aryue/PuraPily](https://github.com/aryue/PuraPily) 的修改版，按 **GNU General Public License v3.0**（见 [LICENSE](LICENSE)）分发，不附加任何额外限制。
+- 上游 v2.7.5 的完整源码已作为本仓库的第一个提交导入（`Import upstream PuraPily v2.7.5 source`），其后每个提交对应一次适配或修复，可据此追溯全部修改内容与日期；修改摘要另见 [docs/API23_ADAPTATION_REPORT.md](docs/API23_ADAPTATION_REPORT.md)。
+- 再分发本分支的二进制或修改版源码时，请同样遵守 GPL v3（提供对应源码、保留许可证与版权声明、注明修改）。
+- 第三方组件与资源的许可信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 致谢
 
-- [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)、[yunshang-bili](https://github.com/chunwcc/yunshang-bili)：项目参考。
-- [bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)：哔哩哔哩 API 社区文档。
-- [ohos_ijkplayer](https://gitcode.com/CPF-ApplicationTPC/ohos_ijkplayer)、[ohos_ffmpeg](https://gitcode.com/CPF-ApplicationTPC/ohos_ffmpeg)：HarmonyOS 播放相关依赖。
-- [@ohos/lottie](https://ohpm.openharmony.cn/#/cn/detail/@ohos%2Flottie)：动画支持。
-- 所有提供开源代码、问题反馈与测试帮助的贡献者。
+- 上游作者 [aryue](https://github.com/aryue) 及 PuraPily 贡献者
+- 所有上游依赖与资源（ijkplayer、lottie 等）的作者

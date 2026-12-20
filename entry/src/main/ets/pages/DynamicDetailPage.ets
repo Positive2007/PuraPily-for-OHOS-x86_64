@@ -2,10 +2,7 @@ import { FollowGlassButton } from '../components/FollowGlassButton';
 import { HeaderBackButton } from '../components/HeaderBackButton';
 import { PageSurface } from '../components/PageSurface';
 import { PageWallpaper } from '../components/PageWallpaper';
-import { gradientTitleBarStyle } from '../utils/HeaderStyle';
 import { promptAction, LengthMetrics, display, window, curves, mediaquery, KeyboardAvoidMode } from '@kit.ArkUI';
-import { HdsNavigation, TitleSize, DividerShowType, HdsNavigationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
-import { hdsMaterial } from '@hms.hds.hdsMaterial';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { motion } from '@kit.MultimodalAwarenessKit';
@@ -1465,7 +1462,8 @@ export struct DynamicDetailPage {
       PageWallpaper()
     Stack() {
       // ── 内容 ──
-      HdsNavigation() {
+      // API 23（KaihongOS）没有 @kit.UIDesignKit 的 HdsNavigation：改为普通 Stack + 顶部模糊标题栏覆盖层
+      Stack() {
         Scroll(this.scroller) {
           Column() {
             if (this.item) {
@@ -1524,24 +1522,21 @@ export struct DynamicDetailPage {
         .align(Alignment.TopStart).scrollBar(BarState.Off)
         .edgeEffect(this.useSplitLayout() ? EdgeEffect.None : EdgeEffect.Spring, { alwaysEnabled: true })
         .onWillScroll(() => this.updateScrollIndicator())
-      }
-      // ★ 顶栏毛玻璃（与聊天页同款）：标题栏自身避开安全区 + 常驻系统材质模糊
-      .titleBar({
-        avoidLayoutSafeArea: true,
-        padding: { start: LengthMetrics.vp(64), end: LengthMetrics.vp(16) },
-        style: gradientTitleBarStyle(this.isDarkMode),
-        content: {
-          stackBuilder: () => { this.HeaderBackControl(); },
-          divider: { showType: DividerShowType.OFF },
-          title: {
-            mainTitle: '动态详情',
-            mainTitleSize: TitleSize.TITLE_S
-          }
+        // 顶栏覆盖层：返回按钮 + 居中标题（原 HdsNavigation 渐变模糊标题栏的降级实现）
+        Stack() {
+          Row() {
+            Text('动态详情').fontSize(20).fontWeight(FontWeight.Bold)
+              .fontColor(this.isDarkMode ? '#F2F4F8' : '#18191C')
+          }.width('100%').height(TITLE_BAR_H_VP).justifyContent(FlexAlign.Center)
+          this.HeaderBackControl()
         }
-      })
-      .titleMode(HdsNavigationTitleMode.MINI)
-      .hideBackButton(true)
-      .mode(NavigationMode.Stack)
+        .width('100%').height(TITLE_BAR_H_VP + this.statusBarVp_)
+        .padding({ top: this.statusBarVp_ })
+        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+        .backgroundColor(this.isDarkMode ? '#80202228' : '#80FFFFFF')
+        .position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.Transparent)
+      }
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .width('100%')
       .height('100%')

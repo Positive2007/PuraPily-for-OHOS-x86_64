@@ -17,6 +17,7 @@ import { NativeGlassCapsule } from '../components/NativeGlassCapsule';
 import { CommentMenuSurface } from '../components/CommentMenuSurface';
 import { playbackMenuOptions } from '../utils/PlaybackMenuStyle';
 import { StatusBarUtils } from '../utils/StatusBarUtils';
+import { isPcLikeDevice } from '../utils/PcDevice';
 import { HeaderGlassControl } from '../components/HeaderGlassControl';
 import { HeaderBackButton } from '../components/HeaderBackButton';
 import { PlayerStatusStrip } from '../components/PlayerStatusStrip';
@@ -35,10 +36,9 @@ import { getLiveRoomInfo, getLiveStreamUrl, getLiveQualityLabel, invalidateCache
 import { LiveFeedRoom, fetchLiveRoomsByArea, fetchRecommendedLiveRooms, formatOnlineCount } from '../api/LiveFeedApi';
 import { getVideoIntroCard } from '../api/BilibiliApi';
 import { LiveViewHelper } from '../services/LiveViewHelper';
-import { systemShare } from '@kit.ShareKit';
 import { getLiveChatHistory, LiveChatMessage } from '../api/LiveApi';
 import { LiveChatReceiver } from '../services/LiveChatReceiver';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { VibrateUtils } from '../utils/VibrateUtils';
 
 interface QualityOption {
@@ -114,7 +114,6 @@ export struct LivePlayerPage {
   @State private liveMenuHeight: number = 0;
   @State private liveChoice: string = '';
   @State private liveDropdown: boolean = false;
-  private liveShareController: systemShare.ShareController | null = null;
   @State showPlaybackSettings: boolean = false;
   @State portraitScale: string = 'fill';
   @State portraitScaleScope: string = 'standard';
@@ -504,6 +503,7 @@ export struct LivePlayerPage {
   private lockFullscreenLandscape(): void {
     if (this.liveFullscreenLocked || !this.mw) return;
     this.liveFullscreenLocked = true;
+    if (isPcLikeDevice()) return;
     this.fullscreenDeviceOrientation.start();
     try {
       this.mw.enableLandscapeMultiWindow().catch(() => {});
@@ -674,12 +674,13 @@ export struct LivePlayerPage {
   }
 
   private async shareLiveRoom(): Promise<void> {
+    // API 23（KaihongOS）没有 @kit.ShareKit（systemShare 系统分享面板）：分享降级为复制链接
     const url = `https://live.bilibili.com/${this.roomId}`;
     try {
-      const data = new systemShare.SharedData({ utd: 'general.hyperlink', content: url, title: this.title });
-      this.liveShareController = new systemShare.ShareController(data);
-      await this.liveShareController.show(this.getUIContext().getHostContext() as common.UIAbilityContext, {});
-    } catch (_e) { this.showBottomHintTemporarily('未能打开系统分享'); }
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url);
+      await pasteboard.getSystemPasteboard().setData(data);
+      this.showBottomHintTemporarily('已复制直播间链接');
+    } catch (_e) { this.showBottomHintTemporarily('复制直播间链接失败'); }
   }
 
   /** 评论 tab：新弹幕到达时只在用户仍贴底的情况下自动滚到最新，上滑翻历史不被打断 */
@@ -1193,7 +1194,7 @@ export struct LivePlayerPage {
         const orientation = lock === '锁定竖屏' ? window.Orientation.PORTRAIT
           : lock === '锁定横屏' ? window.Orientation.AUTO_ROTATION_LANDSCAPE
           : lock === '自动旋转' ? window.Orientation.AUTO_ROTATION : window.Orientation.AUTO_ROTATION_RESTRICTED;
-        w.setPreferredOrientation(orientation).catch(() => {});
+        if (!isPcLikeDevice()) w.setPreferredOrientation(orientation).catch(() => {});
       });
     } catch (_e) {}
   }
@@ -1250,7 +1251,7 @@ export struct LivePlayerPage {
     StatusBarUtils.setPlayerStatusBarContent(
       this.getUIContext().getHostContext() as common.UIAbilityContext, this.mw ?? undefined);
     // 从其它页面回到仍处于横屏全屏的直播间：补发方向锁，避免新页面的全局方向设置把它带成竖屏
-    if (this.liveFullscreen && this.liveFullscreenLocked && this.mw) {
+    if (this.liveFullscreen && this.liveFullscreenLocked && this.mw && !isPcLikeDevice()) {
       try { this.mw.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE).catch(() => {}); } catch (_e) {}
     }
   }
@@ -2069,7 +2070,7 @@ export struct LivePlayerPage {
 
   /** 应用当前旋转模式到窗口 */
   private async applyRotationMode(): Promise<void> {
-    if (!this.mw) return;
+    if (!this.mw || isPcLikeDevice()) return;
     try {
       await this.mw.setPreferredOrientation(this.rotationOrientation());
     } catch (_e) {
@@ -2872,7 +2873,7 @@ export struct LivePlayerPage {
       // 手机转到竖屏方向不应把全屏页重置成竖屏。系统若仍短暂下发竖屏视口
       // （折叠屏 / 分屏边界），重新锁回横屏并保留原横屏几何与全屏态。
       if (this.liveFullscreenLocked && !this.pendingLandscapeFullscreen) {
-        if (width < height) {
+        if (width < height && !isPcLikeDevice()) {
           try {
             if (this.mw) this.mw.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE).catch(() => {});
           } catch (_e) {}

@@ -20,7 +20,8 @@ import { publishHomeScrollOffset, scrollHomeFeedToTop } from '../utils/HomeScrol
  * - 双列瀑布流卡片 + 下拉刷新 + 上拉加载更多
  * - 点击卡片 → VideoPlayerPage（传 mediaId，复用搜索页 PGC 跳转方式）
  */
-import { curves, display, mediaquery, UIUtils, IReusableInfo } from '@kit.ArkUI';
+import { curves, display, mediaquery } from '@kit.ArkUI';
+import { KaiReusableInfo } from '../utils/KaiCompat';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { logError } from '../utils/Logger';
@@ -38,9 +39,9 @@ import { resizeImageUrl } from '../utils/ImageUrl';
 const PGC_PREFETCH_ROWS: number = 3;
 const PGC_IDLE_CACHE_ROWS: number = PGC_PREFETCH_ROWS + 1;
 
-@Component({ freezeWhenInactive: true, reusePool: 'perInstance', poolAccepts: [PgcSeasonCard] })
+@Component({ freezeWhenInactive: true })
 export struct PgcChannelPage {
-  onCardReusePool?: (info?: IReusableInfo) => void;
+  onCardReusePool?: (info?: KaiReusableInfo) => void;
   onCardRefreshState?: (refreshing: boolean) => void;
   onCardScrolling?: (scrolling: boolean) => void;
   private entranceRows: HomeEntranceRows = new HomeEntranceRows();
@@ -156,11 +157,6 @@ export struct PgcChannelPage {
   private landscapeListener: mediaquery.MediaQueryListener | null = null;
 
   aboutToAppear() {
-    const pool = UIUtils.getCustomComponentContext(this).getReusePool()?.getReusableInfo(PgcSeasonCard);
-    if (pool && !Array.isArray(pool)) {
-      pool.maxCount = this.gridColumns() * 2;
-      this.onCardReusePool?.(pool);
-    }
     this.setupMediaQuery();
     this.loadPanelLocked();
     this.loadData(true);

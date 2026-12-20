@@ -27,7 +27,6 @@ import {
   isDefaultFavoriteFolder, getFavFolderResources
 } from '../api/FavoritesApi';
 import { getUserInfo, prefetchVideoPlayback } from '../api/BilibiliApi';
-import { hdsMaterial } from '@hms.hds.hdsMaterial';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { StatusBarUtils } from '../utils/StatusBarUtils';
@@ -145,8 +144,6 @@ export struct FavoritesPage {
   @State isLandscape: boolean = false;
   @State columnCount: number = 1;
 
-  @State customMaterialLevel: hdsMaterial.MaterialLevel = hdsMaterial.MaterialLevel.ADAPTIVE;
-  @State customMaterialType: hdsMaterial.MaterialType = hdsMaterial.MaterialType.IMMERSIVE;
   @State supportImmersive: boolean = false;
   @State imageLoadFailed: boolean = false;
 
@@ -244,20 +241,8 @@ export struct FavoritesPage {
   }
 
   private checkImmersiveSupport(): void {
-    try {
-      const apiVersion = deviceInfo.sdkApiVersion ?? 0;
-      this.supportImmersive = apiVersion >= 23;
-      if (this.supportImmersive) {
-        const types: Array<hdsMaterial.MaterialType> = hdsMaterial.getSystemMaterialTypes();
-        if (types && types.includes(hdsMaterial.MaterialType.IMMERSIVE)) {
-          this.customMaterialType = hdsMaterial.MaterialType.IMMERSIVE;
-        } else {
-          this.customMaterialType = hdsMaterial.MaterialType.ADAPTIVE;
-        }
-      }
-    } catch (e) {
-      this.supportImmersive = false;
-    }
+    // API 23（KaihongOS）没有 @hms.hds.hdsMaterial / HdsTabs 系统材质：恒走降级按钮
+    this.supportImmersive = false;
   }
 
   private async setStatusBarTransparent(): Promise<void> {

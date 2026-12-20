@@ -1,6 +1,5 @@
 import type { PlaybackPlayer } from '../services/PlaybackPlayer';
 import { audio } from '@kit.AudioKit';
-import { manager, remoteDevice, constant } from '@kit.NearLinkKit';
 import { a2dp, connection } from '@kit.ConnectivityKit';
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import { logInfo } from './Logger';
@@ -12,27 +11,12 @@ const DEFAULT_HEADPHONE_ICON: string = 'headphones_fill';
 const EARLY_METADATA_RETRY_DELAYS: number[] = [200, 450, 850];
 const MAX_BLUETOOTH_METADATA_RETRIES: number = 12;
 
-interface NearLinkHeadphone {
-  address: string;
-  name: string;
-}
-
-function selectedNearLinkName(route: audio.AudioDeviceDescriptor): string {
-  const candidates: NearLinkHeadphone[] = [];
-  try {
-    for (const address of manager.getPairedDevices()) {
-      const peer = remoteDevice.createRemoteDevice(address);
-      if (peer.getConnectionState() !== constant.ConnectionState.STATE_CONNECTED) continue;
-      const category = peer.getDeviceClass() & 0xFF00;
-      if (category !== 0x0600 && category !== 0x0800) continue;
-      candidates.push({ address: address, name: peer.getDeviceName() });
-    }
-  } catch (_) { return ''; } // A partial list must never create a false unique candidate.
-  if (route.address) {
-    const matched = candidates.filter((peer: NearLinkHeadphone) => peer.address.toUpperCase() === route.address.toUpperCase());
-    return matched.length === 1 ? matched[0].name : '';
-  }
-  return candidates.length === 1 ? candidates[0].name : '';
+/**
+ * API 23（KaihongOS）没有 @kit.NearLinkKit（manager / remoteDevice / constant）：
+ * 无法读取星闪已配对设备名称，恒返回空串（界面回退为默认耳机图标）。
+ */
+function selectedNearLinkName(_route: audio.AudioDeviceDescriptor): string {
+  return '';
 }
 
 /**
@@ -230,9 +214,6 @@ export class PlaybackAudioOutputMonitor {
     const rendererInfo: audio.AudioRendererInfo = player.audioRendererInfo ?? { usage: fallbackUsage, rendererFlags: 0 };
     if (this.player !== player) {
       this.unbind();
-      try {
-        audio.getAudioManager().getRoutingManager().declareDeviceTypesCompatibility([audio.DeviceType.NEARLINK]);
-      } catch (_) {}
       this.player = player;
       this.rendererInfo = rendererInfo;
       const listener = (info: audio.AudioStreamDeviceChangeInfo): void => {

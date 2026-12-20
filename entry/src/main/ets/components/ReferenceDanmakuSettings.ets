@@ -1,6 +1,5 @@
 import { PlaybackControlSurface } from './PlaybackControlSurface';
 import { PlaybackGlassAction } from './PlaybackGlassAction';
-import { playbackControlMaterial } from '../utils/PlaybackMenuStyle';
 import { NativeComposerSurface } from './NativeComposerSurface';
 import { DanmakuConfig } from '../model/DanmakuItem'
 
@@ -21,7 +20,6 @@ struct ReferenceDmSlider {
       Text(this.title).fontSize(14).fontColor(this.dark ? '#F6F7F8' : '#18191C').width(68)
       Slider({ value: this.value, min: this.min, max: this.max, step: this.step, style: SliderStyle.OutSet })
         .layoutWeight(1).height(40).trackThickness(4).blockSize({ width: 14, height: 14 })
-        .systemMaterial(playbackControlMaterial(this.dark))
         .blockColor('#FF6699').selectedColor('#FF6699').trackColor('#737477')
         .showSteps(this.ticks).stepColor('#FFFFFF').stepSize(4)
         .onChange((next: number) => { this.onChange(next) })
@@ -71,7 +69,6 @@ struct ReferenceDmSwitch {
         Text(this.desc).fontSize(12).fontColor(this.dark ? '#A3A6AD' : '#61666D').width('100%')
       }.layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: this.value }).width(38).height(22)
-        .systemMaterial(playbackControlMaterial(this.dark))
         .selectedColor('#D34E7E').onChange((next: boolean) => { this.onChange(next) })
     }.width('100%').height(78).padding({ left: 16, right: 18 })
   }

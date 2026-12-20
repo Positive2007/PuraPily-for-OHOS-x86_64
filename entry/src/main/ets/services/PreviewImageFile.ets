@@ -1,10 +1,8 @@
 import { common } from '@kit.AbilityKit';
-import { uniformTypeDescriptor as utd } from '@kit.ArkData';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { http } from '@kit.NetworkKit';
-import { systemShare } from '@kit.ShareKit';
 
 export type PreviewImageAction = 'save' | 'share';
 const MAX_BYTES: number = 30 * 1024 * 1024;
@@ -119,13 +117,8 @@ export class PreviewImageTransfer {
       if (this.cancelled) return false;
       if (action === 'save') return await saveToAlbum(context, path, title, extension);
 
-      const type = utd.getUniformDataTypeByFilenameExtension('.' + extension, utd.UniformDataType.IMAGE);
-      const controller = new systemShare.ShareController(new systemShare.SharedData({
-        utd: type || utd.UniformDataType.IMAGE, uri: fileUri.getUriFromPath(path)
-      }));
-      await controller.show(context, {});
-      shared = true;
-      return true;
+      // API 23（KaihongOS）没有 @kit.ShareKit（systemShare.ShareController）：图片分享已移除，仅保留保存到相册
+      return false;
     } finally {
       if (!shared) await fileIo.unlink(path).catch(() => {});
     }

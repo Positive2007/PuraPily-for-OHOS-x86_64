@@ -1,7 +1,7 @@
 import { EmoteManager } from './EmoteManager';
 import { NativeComposerSurface } from './NativeComposerSurface';
 // 评论/回复编辑器：多行草稿、工具栏、快捷表情与图片草稿。
-import { promptAction, uiMaterial, RectShape, Animator, AnimatorResult } from '@kit.ArkUI';
+import { promptAction, RectShape, Animator, AnimatorResult } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
@@ -443,12 +443,8 @@ export struct CommentInputBar {
     }
   }
 
-  private getCapsuleMaterial(): uiMaterial.ImmersiveMaterial | null {
-    return null;
-  }
-
   private composerBg(): ResourceColor {
-    return Color.Transparent;
+    return this.isDarkMode ? '#1F2225' : '#FFFFFF';
   }
 
   private quickEmotes(): ChatEmoteItem[] {
@@ -708,7 +704,6 @@ export struct CommentInputBar {
         .clip(true)
         .clipShape(new RectShape({ width: '100%', height: '100%', radius: 22 }))
         .borderRadius(22)
-        .systemMaterial(this.getCapsuleMaterial())
         .backgroundColor(this.composerBg())
         .border({ width: { top: 0.5 }, color: this.isDarkMode ? '#292C30' : '#EEEEEE' })
         // ⭐ 左右 8vp 安全边距加在面板根上（与私信表情面板同款）：表情改为横向滚动后
@@ -736,7 +731,6 @@ export struct CommentInputBar {
         .clip(true)
         .clipShape(new RectShape({ width: '100%', height: '100%', radius: 22 }))
         .borderRadius(22)
-        .systemMaterial(this.getCapsuleMaterial())
         .backgroundColor(this.composerBg())
         .border({ width: { top: 0.5 }, color: this.isDarkMode ? '#292C30' : '#EEEEEE' })
       }

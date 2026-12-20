@@ -6,7 +6,6 @@ import { primaryTextColor, secondaryTextColor } from '../utils/SurfaceColors';
 import { HOME_CHANNEL_ROW_HEIGHT } from '../utils/HomeHeaderLayout';
 import { HOME_CHANNEL_CURVE, HOME_CHANNEL_DURATION } from '../utils/HomeChannelMotion';
 import { tabIndicatorCenter } from '../utils/TabIndicatorGeometry';
-import { playbackControlMaterial } from '../utils/PlaybackMenuStyle';
 
 @Component
 export struct EmoteManager {
@@ -137,7 +136,7 @@ export struct EmoteManager {
       Button(this.busyId === pkg.id ? '处理中' : (this.added.includes(pkg.id) ? '移除' : '添加'))
         .id(prefix + 'emote-action-' + pkg.id).accessibilityText((this.added.includes(pkg.id) ? '移除' : '添加') + pkg.name)
         .width(76).height(34).padding(0).fontSize(14)
-        .backgroundColor(Color.Transparent).systemMaterial(playbackControlMaterial(this.dark))
+        .backgroundColor(this.dark ? '#26FFFFFF' : '#0F000000')
         .fontColor(this.added.includes(pkg.id) ? secondaryTextColor(this.dark) : (this.dark ? '#FF95B4' : '#BE3461'))
         .enabled(!this.busyId).onClick(() => this.toggle(pkg))
     }
@@ -194,12 +193,12 @@ export struct EmoteManager {
       Row({ space: 12 }) {
         TextInput({ text: this.query, placeholder: '搜索表情包' })
           .id('emote-search').layoutWeight(1).height(36).fontSize(15).fontColor(primaryTextColor(this.dark))
-          .backgroundColor(Color.Transparent).borderRadius(18).systemMaterial(playbackControlMaterial(this.dark))
+          .backgroundColor(this.dark ? '#26FFFFFF' : '#0F000000').borderRadius(18)
           .cancelButton({ style: CancelButtonStyle.INPUT }).enterKeyType(EnterKeyType.Search)
           .onChange((s: string) => { this.query = s; this.filterRows(); })
           .onSubmit(() => this.getUIContext().getFocusController().clearFocus())
         Button('完成').id('emote-done').height(36).fontSize(15).fontColor(this.dark ? '#FF95B4' : '#BE3461')
-          .backgroundColor(Color.Transparent).systemMaterial(playbackControlMaterial(this.dark))
+          .backgroundColor(this.dark ? '#26FFFFFF' : '#0F000000')
           .enabled(!this.busyId).onClick(() => this.onClose())
       }.width('100%')
       this.tabs()
@@ -250,7 +249,7 @@ export struct EmoteManager {
       Row({ space: 10 }) {
         Button('返回').id('emote-back').fontSize(15).height(40).padding({ left: 14, right: 14 })
           .fontColor(secondaryTextColor(this.dark)).backgroundColor(Color.Transparent)
-          .systemMaterial(playbackControlMaterial(this.dark)).onClick(() => { this.previewId = 0; })
+          .onClick(() => { this.previewId = 0; })
         Text(this.selected.name).fontSize(18).fontWeight(FontWeight.Bold).fontColor(primaryTextColor(this.dark))
           .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         this.action(this.selected, 'detail-')

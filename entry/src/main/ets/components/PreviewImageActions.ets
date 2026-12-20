@@ -46,7 +46,7 @@ export struct PreviewImageActions {
       this.transfer = undefined;
       this.busy = '';
       this.getUIContext().getPromptAction().showToast({
-        message: action === 'save' ? '保存图片失败，请重试' : '分享图片失败，请重试'
+        message: '保存图片失败，请重试'
       });
     }
   }
@@ -74,7 +74,6 @@ export struct PreviewImageActions {
     NativeComposerSurface() {
       Column() {
         this.actionRow('save', '保存到相册', $r('app.media.ref_cache'))
-        this.actionRow('share', '分享图片', $r('app.media.ref_share'))
         Text('取消').id('preview-image-cancel').width('100%').height(46).textAlign(TextAlign.Center)
           .fontSize(16).maxFontScale(1.4).fontWeight(FontWeight.Medium).fontColor(this.dark ? '#F2F4F8' : '#18191C')
           .backgroundColor(this.dark ? '#14FFFFFF' : '#0C000000').borderRadius(23).margin({ top: 8 })

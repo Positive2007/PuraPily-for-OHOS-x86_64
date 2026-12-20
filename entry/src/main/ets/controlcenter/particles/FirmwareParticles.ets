@@ -18,13 +18,9 @@ export struct FirmwareParticles {
   private filter: uiEffect.Filter = uiEffect.createFilter();
 
   aboutToAppear(): void {
-    try {
-      this.filter = uiEffect.createFilter().hdrBrightnessRatio(2);
-      console.info('CCLab particle HDR ratio=2 accepted; effective luminance depends on display pipeline');
-    } catch (error) {
-      console.error(`CCLab particle HDR unavailable: ${error}; using ratio=1`);
-      this.filter = uiEffect.createFilter();
-    }
+    // API 23 没有 uiEffect.Filter.hdrBrightnessRatio（也没有 HDR_BRIGHTNESS 权限），粒子保持原亮度。
+    this.filter = uiEffect.createFilter();
+    console.info('CCLab particle HDR ratio unavailable on API 23; using ratio=1');
   }
 
   @Builder

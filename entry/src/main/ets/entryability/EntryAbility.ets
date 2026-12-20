@@ -17,7 +17,6 @@ import { AppNavigation, AppRouteListener, EMPTY_ROUTE_PARAMS } from '../services
 import { preferences } from '@kit.ArkData';
 import { rpc } from '@kit.IPCKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { systemShare } from '@kit.ShareKit';
 import FormUtils from '../utils/FormUtils';
 import { PlayerService } from '../services/PlayerService';
 import { FloatingPiP } from '../services/FloatingPiP';
@@ -33,6 +32,7 @@ import { StatusBarUtils } from '../utils/StatusBarUtils';
 import { BiliLinkParser, BiliLinkResult } from '../utils/BiliLinkParser';
 import { checkForUpdate, UpdateCheckStatus } from '../services/UpdateChecker';
 import { RecommendFilterSettings } from '../services/RecommendFilterSettings';
+import { isPcLikeDevice } from '../utils/PcDevice';
 
 const DOMAIN = 0x0000;
 const TAG = 'EntryAbility';
@@ -176,6 +176,16 @@ export default class EntryAbility extends UIAbility {
     this.loadCardSettings();
     this.registerCalleeHandlers();
     PersistentStorage.persistProp('statusBarHeight', 40);
+    if (isPcLikeDevice()) {
+      // PC 窗口没有手机状态栏/导航条；先把首帧会读取的安全高度归零，避免顶部多出一条 40vp 空白。
+      AppStorage.set('statusBarHeight', 0);
+      AppStorage.setOrCreate('realStatusBarHeight', 0);
+      AppStorage.set('realStatusBarHeight', 0);
+      AppStorage.setOrCreate('navIndicatorHeight', 0);
+      AppStorage.set('navIndicatorHeight', 0);
+      AppStorage.setOrCreate('realNavIndicatorHeight', 0);
+      AppStorage.set('realNavIndicatorHeight', 0);
+    }
     this.setContinuationAvailable(false);
     AppNavigation.subscribeTopChanged(this.continuationRouteChanged);
     this.continuationObserverRegistered = true;
@@ -438,17 +448,25 @@ export default class EntryAbility extends UIAbility {
   }
 
   private async sharedLink(want: Want): Promise<BiliLinkResult | null> {
+    // API 23（KaihongOS）没有 @kit.ShareKit（systemShare.getSharedData）：
+    // 无法读取系统分享的文本记录，降级为只解析 want.uri（其他应用分享的链接 URI）。
+    const uriResult = BiliLinkParser.parse(want.uri ?? '');
+    if (uriResult) return uriResult;
     try {
-      const data = await systemShare.getSharedData(want);
-      for (const record of data.getRecords()) {
-        const result = BiliLinkParser.fromSharedText(record.content ?? '') ||
-          BiliLinkParser.fromSharedText(record.uri ?? '');
-        if (result) return result;
+      const params = want.parameters as Record<string, Object> | undefined;
+      if (params) {
+        for (const key of Object.keys(params)) {
+          const value = params[key];
+          if (typeof value === 'string') {
+            const result = BiliLinkParser.fromSharedText(value);
+            if (result) return result;
+          }
+        }
       }
     } catch (_error) {
-      hilog.warn(DOMAIN, TAG, 'Could not read Share Kit records');
+      hilog.warn(DOMAIN, TAG, 'Could not read shared want parameters');
     }
-    return BiliLinkParser.parse(want.uri ?? '');
+    return null;
   }
 
   private async openLinkWant(want: Want, generation: number): Promise<void> {
@@ -533,6 +551,29 @@ export default class EntryAbility extends UIAbility {
   private async setupImmersiveWindow(): Promise<void> {
     try {
       const windowClass = await window.getLastWindow(this.context);
+      if (isPcLikeDevice()) {
+        // PC / 2in1：保持系统窗口形态（标题栏 + 任务栏由窗口管理器避让），
+        // 不进入沉浸式全屏布局、不隐藏系统栏，否则启动时会盖住任务栏或把顶栏顶出可见区。
+        try {
+          await windowClass.setWindowLayoutFullScreen(false);
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'PC setWindowLayoutFullScreen(false) failed: %{public}s', errMsg(e));
+        }
+        try {
+          windowClass.setWindowDecorVisible(true);
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'PC setWindowDecorVisible failed: %{public}s', errMsg(e));
+        }
+        StatusBarUtils.updateNavigationInset(0);
+        AppStorage.setOrCreate('statusBarHeight', 0);
+        AppStorage.set('statusBarHeight', 0);
+        try {
+          const props = windowClass.getWindowProperties();
+          hilog.info(DOMAIN, TAG, 'PC window rect=%{public}s drawable=%{public}s',
+            JSON.stringify(props.windowRect), JSON.stringify(props.drawableRect));
+        } catch (_e) {}
+        return;
+      }
       // ★ 在 loadContent 之前设置全屏布局，避免首帧渲染有 117px 避让区
       await windowClass.setWindowLayoutFullScreen(true);
       const historyStatusBarVisible: boolean = AppStorage.get<boolean>('historyStatusBarVisible') ?? false;
@@ -645,6 +686,7 @@ export default class EntryAbility extends UIAbility {
 
   /** 将启动时恢复的旋转偏好应用到窗口。 */
   private async applyOrientationLockFromPrefs(): Promise<void> {
+    if (isPcLikeDevice()) return;
     try {
       const windowClass = await window.getLastWindow(this.context);
       const lock = AppStorage.get<string>('screenOrientationLock') ?? '跟随系统';

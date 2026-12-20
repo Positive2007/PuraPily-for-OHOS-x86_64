@@ -43,7 +43,7 @@ export struct MinimalHome {
   @StorageProp('isDarkMode') dark: boolean = true;
   @StorageProp('statusBarHeight') topInset: number = 0;
   @StorageProp('navIndicatorHeight') bottomInset: number = 0;
-  @StorageProp('floatingBottomBar') floatingBottomBar: boolean = true;
+  @StorageProp('floatingBottomBar') floatingBottomBar: boolean = false;
   @StorageProp('biliCookie') @Watch('refresh') cookie: string = '';
   @StorageProp('playbackProgressV1') @Watch('refresh') progress: string = '[]';
   @State private item: ContinueWatchingItem | null = null;

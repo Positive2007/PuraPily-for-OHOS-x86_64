@@ -15,7 +15,7 @@
  *   用 ApplicationContext.onSystemConfigurationUpdated 继续跟踪系统字号变化后重新下发。
  *   若设备低于 API 24，运行中切换只能对齐「切换这一刻」的系统值，重启后恢复真正跟随。
  */
-import { common, systemConfiguration } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
 import { display, window } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -71,7 +71,6 @@ export class AppScaleService {
   /** 运行中「跟随系统」是否靠我们持续下发维持（自定义模式与冷启动原生跟随均为 false）。 */
   private static followByEmulation: boolean = false;
   /** 系统配置监听需要持有引用，避免被回收。 */
-  private static fontWatcher: systemConfiguration.UpdatedCallback | null = null;
   /** 本次进程是否已下发过应用级字号：下发之后 context.config.fontSizeScale 就是应用自己的值。 */
   private static fontOverridden: boolean = false;
 
@@ -107,29 +106,10 @@ export class AppScaleService {
    * 跟踪系统字体大小变化（API 24+）：跟随系统时重新下发，自定义模式只刷新缓存值。
    * 低版本没有该接口，运行中切换的字号会停在切换那一刻的系统值，重启后自然恢复跟随。
    */
-  static watchSystemFontScale(context: common.UIAbilityContext): void {
-    // onSystemConfigurationUpdated 自 API 24 才有；低版本直接跳过（运行中切换仍对齐当刻系统值）。
-    if (deviceInfo.sdkApiVersion < 24) {
-      logInfo(`AppScaleService 系统配置监听需 API 24，当前 API ${deviceInfo.sdkApiVersion} 跳过`);
-      return;
-    }
-    try {
-      const callback: systemConfiguration.UpdatedCallback = {
-        onFontSizeScaleUpdated: (fontSizeScale: number) => {
-          if (!(fontSizeScale > 0)) return;
-          AppScaleService.systemFontScale = fontSizeScale;
-          if (AppScaleService.followByEmulation) {
-            AppScaleService.applyFontScale(context, fontSizeScale);
-          }
-        }
-      };
-      const appCtx = context.getApplicationContext() as common.ApplicationContext;
-      appCtx.onSystemConfigurationUpdated(callback);
-      AppScaleService.fontWatcher = callback;
-      logInfo('AppScaleService 已监听系统字体大小变化');
-    } catch (e) {
-      logError(`AppScaleService 注册系统字体监听失败: ${JSON.stringify(e)}`);
-    }
+  static watchSystemFontScale(_context: common.UIAbilityContext): void {
+    // API 23（KaihongOS）没有 @kit.AbilityKit 的 systemConfiguration.onSystemConfigurationUpdated（API 24+）：
+    // 不监听系统字号变化，运行中从自定义切回「跟随系统」时对齐切换当刻的系统值，重启后由冷启动路径真正跟随。
+    logInfo(`AppScaleService 系统配置监听需 API 24，当前 API ${deviceInfo.sdkApiVersion} 跳过`);
   }
 
   /** 读取字体大小设置（缺失时按跟随系统、标准字号处理）。 */

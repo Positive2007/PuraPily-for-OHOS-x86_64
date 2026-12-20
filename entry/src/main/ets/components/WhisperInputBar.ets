@@ -5,13 +5,11 @@
 //    表情面板：真材质设备走 bindPopup 弹层通道（systemMaterial + radius 22 圆角矩形，
 //    与播放器提示胶囊同款）；6.1 老机走页内 HdsTabs 面板兜底（形状是系统自绘胶囊）。
 import { promptAction, Animator, AnimatorResult } from '@kit.ArkUI';
-import { hdsMaterial, HdsTabs } from '@kit.UIDesignKit';
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { logInfo, logError, errMsg } from '../utils/Logger';
 import { MaterialUtil } from '../utils/MaterialUtil';
-import { GlassMaterial } from '../utils/GlassMaterial';
 import { VibrateUtils } from '../utils/VibrateUtils';
 import { ImGrpcService } from '../services/ImGrpcService';
 
@@ -309,12 +307,6 @@ export struct WhisperInputBar {
       mask: false,
       radius: 22
     } as CustomPopupOptions;
-    if (this.emoteUsePopup) {
-      opts.colorMode = AnchoredColorMode.FOLLOW_TARGET;
-      // ⭐ 表情面板专用材质实例（绝不与 sheetMaterial/pillMaterial 共用——材质实例与
-      //   挂载表面绑定，跨表面复用会让共用它的所有弹窗失效，2026-09-23 真机实证）
-      opts.systemMaterial = MaterialUtil.emoteMaterial();
-    }
     return opts;
   }
 
@@ -438,32 +430,17 @@ export struct WhisperInputBar {
    */
   @Builder
   capsuleShell() {
-    HdsTabs() {
-      TabContent()
-        .tabBar(this.capsuleBarContent())
-        .backgroundColor(Color.Transparent)
+    // API 23（KaihongOS）没有 @kit.UIDesignKit 的 HdsTabs barFloatingStyle 系统材质：
+    // 改为普通 Row 胶囊 + 系统磨砂 + 半透明底色（原 26.0.0 沉浸光感胶囊的降级形态）
+    Row() {
+      this.capsuleBarContent()
     }
-    .barWidth(this.barW())
-    .barHeight(52)
     .width(this.barW())
     .height(52)
-    .barOverlap(true)
-    .barPosition(BarPosition.End)
-    // ⚠️ IMMERSIVE 材质必须显式配 gradientMask（省略渲染成黑色遮罩，见红线）
-    .barFloatingStyle({
-      gradientMask: {
-        maskColor: Color.Transparent
-      },
-      barBottomMargin: 0,
-      systemMaterialEffect: {
-        materialType: GlassMaterial.hdsType(),
-        materialLevel: GlassMaterial.hdsLevel()
-      }
-    })
-    .scrollable(false)
-    .animationDuration(0)
-    .backgroundColor(Color.Transparent)
-    .clip(false)
+    .borderRadius(26)
+    .backgroundColor(this.isDarkMode ? '#CC202528' : '#CCFFFFFF')
+    .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+    .clip(true)
   }
 
   /** 胶囊 bar 内容：图标 + 输入框。
@@ -684,66 +661,20 @@ export struct WhisperInputBar {
    *  才换到 bindPopup 圆角矩形通道；老机不挑形状故保留 */
   @Builder
   emotePanel() {
+    // API 23 没有 HdsTabs 系统材质：普通圆角面板 + 磨砂 + 半透明底色
     Column() {
       if (ChatEmote.getPackages().length > 0) {
-        HdsTabs() {
-          TabContent()
-            .tabBar(this.emoteGridContent())
-            .backgroundColor(Color.Transparent)
-        }
-        .barWidth(this.capsuleW > 0 ? this.capsuleW : 300)
-        .barHeight(300)
-        .width(this.capsuleW > 0 ? this.capsuleW : 300)
-        .height(300)
-        .barOverlap(true)
-        .barPosition(BarPosition.End)
-        // ⚠️ IMMERSIVE 材质必须显式配 gradientMask（省略渲染成黑色遮罩，见红线）
-        .barFloatingStyle({
-          gradientMask: {
-            maskColor: Color.Transparent
-          },
-          barBottomMargin: 0,
-          systemMaterialEffect: {
-            materialType: GlassMaterial.hdsType(),
-            materialLevel: GlassMaterial.hdsLevel()
-          }
-        })
-        .scrollable(false)
-        .animationDuration(0)
-        .backgroundColor(Color.Transparent)
-        .clip(false)
+        this.emoteGridContent()
       } else {
-        // 未加载 / 未登录（同款材质壳）
-        HdsTabs() {
-          TabContent()
-            .tabBar(this.emoteLoadingContent())
-            .backgroundColor(Color.Transparent)
-        }
-        .barWidth(this.capsuleW > 0 ? this.capsuleW : 300)
-        .barHeight(300)
-        .width(this.capsuleW > 0 ? this.capsuleW : 300)
-        .height(300)
-        .barOverlap(true)
-        .barPosition(BarPosition.End)
-        .barFloatingStyle({
-          gradientMask: {
-            maskColor: Color.Transparent
-          },
-          barBottomMargin: 0,
-          systemMaterialEffect: {
-            materialType: GlassMaterial.hdsType(),
-            materialLevel: GlassMaterial.hdsLevel()
-          }
-        })
-        .scrollable(false)
-        .animationDuration(0)
-        .backgroundColor(Color.Transparent)
-        .clip(false)
+        this.emoteLoadingContent()
       }
     }
-    .width('100%')
+    .width(this.capsuleW > 0 ? this.capsuleW : 300)
     .height(300)
-    .padding({ bottom: 12 })
+    .borderRadius(22)
+    .backgroundColor(this.isDarkMode ? '#E6202528' : '#E6F2F3F5')
+    .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+    .clip(true)
   }
 
   /** 表情面板内容：分类 tab（横向滚动）+ 删除按钮 + 表情网格（左右滑动）。

@@ -1,27 +1,18 @@
-import { uiMaterial } from '@kit.ArkUI';
 import { GlassMaterial } from '../utils/GlassMaterial';
 
-/** A fixed native touch frame preserves incident light while the visual button follows the gesture. */
+/** 回到顶部悬浮按钮（API 23 降级版）：无 systemMaterial 沉浸光感材质，改用系统磨砂 + 半透明底色。 */
 @Component
 export struct DynamicBackToTopButton {
-  @Prop @Watch('refreshMaterial') color: ResourceColor = Color.White;
+  @Prop color: ResourceColor = Color.White;
   @Prop hostWidth: number = 0;
   @Prop hostHeight: number = 0;
   @Prop buttonX: number = 0;
   @Prop buttonY: number = 0;
   @Prop shown: boolean = false;
   @Prop buttonScale: number = 1;
-  @StorageLink('isDarkMode') @Watch('refreshMaterial') dark: boolean = true;
+  @StorageLink('isDarkMode') dark: boolean = true;
   onButtonTouch: (event: TouchEvent) => void = () => {};
-  @State private supported: boolean = false;
-  @State private material: uiMaterial.ImmersiveMaterial | null = null;
-  @State private touchMaterial: uiMaterial.ImmersiveMaterial | null = null;
   @State private pressed: boolean = false;
-
-  aboutToAppear(): void {
-    this.supported = GlassMaterial.supported();
-    this.refreshMaterial();
-  }
 
   @Builder
   private icon() {
@@ -38,37 +29,29 @@ export struct DynamicBackToTopButton {
       ? HitTestMode.BLOCK_HIERARCHY : HitTestMode.None;
   }
 
-  private refreshMaterial(): void {
-    if (!this.supported) { this.material = null; this.touchMaterial = null; return; }
-    // Keep the source object alive throughout drag frames; replacing it loses its native touch light.
-    this.material = GlassMaterial.create('staticControl', this.dark, { light: this.color });
-    this.touchMaterial = GlassMaterial.create('touch', this.dark, { light: this.color });
-  }
-
   @Builder
   private nativeButton() {
     Stack({ alignContent: Alignment.TopStart }) {
-    Column() {
-      // Ordinary layout offsets also move the native light's layout origin.
-      Row().width(1).height(this.buttonY).flexShrink(0)
-      Row() {
-        Row().width(this.buttonX).height(1).flexShrink(0)
-      Button({ type: ButtonType.Normal, stateEffect: false }) { this.icon() }.width(48).height(48)
-        .padding(0).backgroundColor(Color.Transparent).borderRadius(24)
-        .systemMaterial(this.material)
-        .backgroundBlurStyle(this.supported ? BlurStyle.NONE : BlurStyle.COMPONENT_ULTRA_THIN)
-        .scale({ x: this.shown ? this.buttonScale * (this.pressed ? 0.96 : 1) : 0,
-          y: this.shown ? this.buttonScale * (this.pressed ? 0.96 : 1) : 0 })
-        .opacity(this.shown ? 1 : 0)
-        .animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 160, curve: Curve.EaseOut })
+      Column() {
+        Row().width(1).height(this.buttonY).flexShrink(0)
+        Row() {
+          Row().width(this.buttonX).height(1).flexShrink(0)
+          Button({ type: ButtonType.Normal, stateEffect: false }) { this.icon() }.width(48).height(48)
+            .padding(0)
+            .backgroundColor(GlassMaterial.fallbackColor('staticControl', this.dark))
+            .borderRadius(24)
+            .backgroundBlurStyle(BlurStyle.COMPONENT_ULTRA_THIN)
+            .scale({ x: this.shown ? this.buttonScale * (this.pressed ? 0.96 : 1) : 0,
+              y: this.shown ? this.buttonScale * (this.pressed ? 0.96 : 1) : 0 })
+            .opacity(this.shown ? 1 : 0)
+            .animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 160, curve: Curve.EaseOut })
+            .hitTestBehavior(HitTestMode.None)
+            .id('dynamic-backtop-light-source').accessibilityText('回到顶部')
+        }.width(this.hostWidth).height(48).flexShrink(0)
+      }.width(this.hostWidth).height(this.hostHeight).alignItems(HorizontalAlign.Start)
         .hitTestBehavior(HitTestMode.None)
-        .id('dynamic-backtop-light-source').accessibilityText('回到顶部')
-      }.width(this.hostWidth).height(48).flexShrink(0)
-    }.width(this.hostWidth).height(this.hostHeight).alignItems(HorizontalAlign.Start)
-      .hitTestBehavior(HitTestMode.None)
-      // A stationary native touch frame keeps the light's coordinates stable as the visual button moves.
       Row().width(this.hostWidth).height(this.hostHeight)
-        .systemMaterial(this.touchMaterial).opacity(this.shown && this.pressed ? 0.001 : 0)
+        .opacity(0)
         .hitTestBehavior(this.shown ? HitTestMode.BLOCK_HIERARCHY : HitTestMode.None)
         .onTouchIntercept((event: TouchEvent) => this.touchRegion(event))
         .onTouch((event: TouchEvent) => {
@@ -80,19 +63,7 @@ export struct DynamicBackToTopButton {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.supported) {
-        Navigation() { Column().height(0) }
-          // Keep the native light's coordinate scope stationary. Only the material target moves.
-          .width(this.hostWidth).height(this.hostHeight).position({ x: 0, y: 0 }).mode(NavigationMode.Stack)
-          .title({ builder: this.nativeButton, height: this.hostHeight }, {
-            barStyle: BarStyle.STACK, backgroundColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE
-          })
-          .hideBackButton(true).hideToolBar(true).backgroundColor(Color.Transparent).clip(false)
-          .hitTestBehavior(this.shown ? HitTestMode.Transparent : HitTestMode.None)
-          .onTouchIntercept((event: TouchEvent) => this.touchRegion(event))
-      } else {
-        this.nativeButton()
-      }
+      this.nativeButton()
     }.width(this.hostWidth).height(this.hostHeight).clip(false)
       .hitTestBehavior(HitTestMode.Transparent)
   }

@@ -1,5 +1,4 @@
 import { audio } from '@kit.AudioKit';
-import { manager, remoteDevice, constant } from '@kit.NearLinkKit';
 import { a2dp, connection, constant as btConstant } from '@kit.ConnectivityKit';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -91,61 +90,13 @@ export struct AudioOutputLab {
     }
   }
 
+  /** API 23（KaihongOS）没有 @kit.NearLinkKit（manager / remoteDevice / constant）：星闪设备读取已移除。 */
   private readNearLink(): NearLinkLabSnapshot {
-    const devices: NearLinkLabDevice[] = [];
-    let complete: boolean = true;
-    try {
-      const addresses = manager.getPairedDevices();
-      for (const address of addresses) {
-        let name: string = '';
-        let deviceClass: number = -1;
-        let connectionState: number = -1;
-        const lines: string[] = [`address=${address}`];
-        try {
-          const device = remoteDevice.createRemoteDevice(address);
-          try { name = device.getDeviceName(); lines.push(`name=${JSON.stringify(name)}`); }
-          catch (error) { complete = false; lines.push(`name: ${this.errorText(error as BusinessError)}`); }
-          try {
-            deviceClass = device.getDeviceClass();
-            lines.push(`class=${deviceClass} (0x${deviceClass.toString(16)}) ${constant.DeviceClass[deviceClass] ?? ''}`);
-          } catch (error) { complete = false; lines.push(`class: ${this.errorText(error as BusinessError)}`); }
-          try {
-            connectionState = device.getConnectionState();
-            lines.push(`connection=${connectionState} ${constant.ConnectionState[connectionState] ?? ''}`);
-          } catch (error) { complete = false; lines.push(`connection: ${this.errorText(error as BusinessError)}`); }
-          try { lines.push(`ACB=${device.getAcbState()}（逻辑链路状态，不代表正在播放）`); }
-          catch (error) { lines.push(`ACB: ${this.errorText(error as BusinessError)}`); }
-          try { lines.push(`deviceInformation=${JSON.stringify(device.getDeviceInformation(), null, 2)}`); }
-          catch (error) { lines.push(`deviceInformation: ${this.errorText(error as BusinessError)}`); }
-        } catch (error) { complete = false; lines.push(this.errorText(error as BusinessError)); }
-        devices.push({ address: address, name: name, deviceClass: deviceClass,
-          connectionState: connectionState, details: lines.join('\n') });
-      }
-      return { devices: devices, complete: complete,
-        text: devices.length === 0 ? '已配对设备列表为空' : devices.map((device: NearLinkLabDevice) => device.details).join('\n\n') };
-    } catch (error) {
-      return { devices: devices, complete: false, text: this.errorText(error as BusinessError) };
-    }
+    return { devices: [], complete: false, text: 'API 23 没有星闪（NearLink）接口，已移除星闪设备读取' };
   }
 
-  private matchNearLink(outputs: audio.AudioDeviceDescriptors, snapshot: NearLinkLabSnapshot): string {
-    const routes = outputs.filter((device: audio.AudioDeviceDescriptor) => device.deviceType === audio.DeviceType.NEARLINK);
-    if (routes.length === 0) return '此来源未返回 NEARLINK 输出，不推测星闪设备。';
-    const candidates = snapshot.devices.filter((device: NearLinkLabDevice) =>
-      device.connectionState === constant.ConnectionState.STATE_CONNECTED &&
-      ((device.deviceClass & 0xFF00) === 0x0600 || (device.deviceClass & 0xFF00) === 0x0800));
-    if (!snapshot.complete) return '星闪设备信息读取不完整，暂不推测匹配；请检查授权或字段错误。';
-    return routes.map((route: audio.AudioDeviceDescriptor): string => {
-      const sameAddress = candidates.filter((device: NearLinkLabDevice) =>
-        route.address.length > 0 && device.address.toUpperCase() === route.address.toUpperCase());
-      if (sameAddress.length === 1) return `音频 id=${route.id}：地址一致 → ${sameAddress[0].name || '未返回名称'}\n` +
-        '两侧地址一致；仍需对照真实输出切换验证。';
-      if (route.address.length > 0) return `音频 id=${route.id}：未找到唯一地址一致的已连接音频设备，不推测。`;
-      if (candidates.length === 1) return `音频 id=${route.id}：推测匹配 → ${candidates[0].name || '未返回名称'}\n` +
-        `候选地址=${candidates[0].address}\n依据：NEARLINK 输出 + 唯一已连接音频类设备；音频地址为空，未经精确对应。`;
-      return `音频 id=${route.id}：未确定，已连接音频候选 ${candidates.length} 个。\n` +
-        candidates.map((device: NearLinkLabDevice) => `${device.name || '未返回名称'} · ${device.address}`).join('\n');
-    }).join('\n\n');
+  private matchNearLink(_outputs: audio.AudioDeviceDescriptors, _snapshot: NearLinkLabSnapshot): string {
+    return 'API 23 没有星闪（NearLink）接口，不做星闪设备对照。';
   }
 
   private readBluetooth(): BluetoothLabSnapshot {
@@ -241,10 +192,8 @@ export struct AudioOutputLab {
   onPageShow(): void {
     this.active = true;
     this.baseline = this.readPreferred();
-    try {
-      audio.getAudioManager().getRoutingManager().declareDeviceTypesCompatibility([audio.DeviceType.NEARLINK]);
-      this.compatibility = '已声明 NEARLINK (31)；本进程后续音频查询可返回星闪原始类型';
-    } catch (error) { this.compatibility = this.errorText(error as BusinessError); }
+    // API 23 没有 AudioRoutingManager.declareDeviceTypesCompatibility（API 26），星闪路由类型无法声明
+    this.compatibility = 'API 23 不支持 declareDeviceTypesCompatibility，星闪路由类型不声明';
     this.refresh();
     if (this.timer < 0) this.timer = setInterval(() => { this.refresh(); }, 1500);
   }
@@ -315,15 +264,8 @@ export struct AudioOutputLab {
   }
 
   private async requestNearLinkPermission(): Promise<void> {
-    try {
-      const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(
-        this.getUIContext().getHostContext() as common.UIAbilityContext, ['ohos.permission.ACCESS_NEARLINK']);
-      if (!this.active) return;
-      this.nearLinkPermission = `ACCESS_NEARLINK 授权结果：${JSON.stringify(result.authResults)}（0 为允许）`;
-      this.refresh();
-    } catch (error) {
-      if (this.active) this.nearLinkPermission = this.errorText(error as BusinessError);
-    }
+    // API 23 没有星闪（NearLink）接口，不再申请 ACCESS_NEARLINK 权限
+    this.nearLinkPermission = 'API 23 没有星闪（NearLink）接口，无需申请权限';
   }
 
   private async requestPermission(): Promise<void> {

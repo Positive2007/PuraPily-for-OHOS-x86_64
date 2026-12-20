@@ -15,6 +15,7 @@ import { taskpool } from '@kit.ArkTS';
 import { logInfo, logWarn, logError } from '../utils/Logger';
 import { applyThemeMode } from '../utils/ReferenceAppearance';
 import { StatusBarUtils } from '../utils/StatusBarUtils';
+import { isPcLikeDevice } from '../utils/PcDevice';
 import { preferences } from '@kit.ArkData';
 import { window, LengthMetrics } from '@kit.ArkUI';
 import { GlassMaterial } from '../utils/GlassMaterial';
@@ -91,7 +92,7 @@ export struct ProfilePage {
   @StorageLink('hideNavigationIndicator') hideNavigationIndicator: boolean = false;
   @StorageProp('bottomBarAutoHide') bottomBarAutoHide: boolean = true;
   @StorageProp('commentEntryAutoHide') commentEntryAutoHide: boolean = true;
-  @StorageLink('floatingBottomBar') floatingBottomBar: boolean = true;
+  @StorageLink('floatingBottomBar') floatingBottomBar: boolean = false;
   @StorageProp('homeBlurHeader') homeBlurHeader: boolean = true;
   @StorageProp('minimalMode') minimalMode: boolean = false;
   @StorageLink('bottomBarSmartGrip') bottomBarSmartGrip: boolean = false;
@@ -691,7 +692,7 @@ export struct ProfilePage {
       const orientation = mode === '锁定竖屏' ? window.Orientation.PORTRAIT
         : mode === '锁定横屏' ? window.Orientation.AUTO_ROTATION_LANDSCAPE
         : mode === '自动旋转' ? window.Orientation.AUTO_ROTATION : window.Orientation.AUTO_ROTATION_RESTRICTED;
-      await mainWindow.setPreferredOrientation(orientation);
+      if (!isPcLikeDevice()) await mainWindow.setPreferredOrientation(orientation);
       const pref = await preferences.getPreferences(context, 'my_app_settings');
       await pref.put('screenOrientationLock', mode);
       await pref.flush();
@@ -877,8 +878,7 @@ export struct ProfilePage {
 
   private settingsMenuOptions(): MenuOptions {
     return {
-      placement: Placement.BottomRight, enableArrow: false, borderRadius: 24,
-      systemMaterial: deviceInfo.apiAvailable('26.0.0') ? GlassMaterial.create('menu', this.isDarkMode) : undefined
+      placement: Placement.BottomRight, enableArrow: false, borderRadius: 24
     };
   }
 

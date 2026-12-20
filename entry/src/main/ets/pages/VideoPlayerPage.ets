@@ -56,7 +56,6 @@ import { VideoListItem } from '../components/VideoListItem';
 import { VideoCardMoreButton } from '../components/VideoCardMoreButton';
 import { PlaybackRelatedVideos } from '../services/PlaybackRelatedVideos';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { systemShare } from '@kit.ShareKit';
 import { ReferencePortraitSettings } from '../components/ReferencePortraitSettings';
 import { FeedPreviewDetails } from '../services/FeedPreviewDetails';
 import { cropStillToPicture, feedStillHasPicture, prepareFeedPreviewDecoder } from '../services/FeedPreviewDecoder';
@@ -91,6 +90,8 @@ import { FullscreenDeviceOrientation } from '../utils/FullscreenDeviceOrientatio
 import { preferences } from '@kit.ArkData';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import deviceInfo from '@ohos.deviceInfo';
+import { KeyCode } from '@kit.InputKit';
+import { isPcLikeDevice } from '../utils/PcDevice';
 import { StatusBarUtils } from '../utils/StatusBarUtils';
 import { PlaybackWindow } from '../services/PlaybackWindow';
 import AVCastPicker from '@ohos.multimedia.avCastPicker';
@@ -343,7 +344,6 @@ export struct VideoPlayerPage {
   //   只要列表是别的视频的，选轨就会把「别的视频的 URL」贴上当前身份，显示别的视频的字幕。
   // ⭐ bvid → 权威 aid/cid（由 /x/web-interface/view 反查）。AI 字幕轨文件名里的 aid 要用它比对。
   private subtitleTracks_: SubtitleTrackService = new SubtitleTrackService()
-  private referenceShareController: systemShare.ShareController | null = null
   private referencePortraitMotionToken: number = 0
   /** 上一次实际下发给窗口的系统栏状态（status|navigation），相同则不再调用窗口 API。 */
   @State @Watch('onPlaybackViewportChanged') referenceFeed: boolean = false
@@ -381,6 +381,7 @@ export struct VideoPlayerPage {
   @State referencePanelOffset: number = 0
   @State private referenceLandscapePlayerRatio: number = SPLIT_DEFAULT_RATIO
   @State private referenceLandscapeExpandProgress: number = 0
+  @State private referenceSidePanelCollapsed: boolean = false
   private referenceLandscapeResizeStart: number = SPLIT_DEFAULT_RATIO
   private resizeStartedAt: number = 0
   private resizeEventCount: number = 0
@@ -569,7 +570,7 @@ export struct VideoPlayerPage {
     };
     const ratio = Number.isFinite(this.ar) && this.ar > 0 ? this.ar : 16 / 9;
     const saved = FloatingVideoTransition.mini;
-    const safeTop = AppStorage.get<number>('statusBarHeight') || 40;
+    const safeTop = this.referenceSafeTop();
     const maxWidth = Math.min(this.cw - 16, (this.ch - safeTop - this.navIndicatorHeight - 16) * ratio);
     const width = Math.min(maxWidth, saved ? saved.width : Math.min(200, 224 * ratio));
     const height = width / ratio;
@@ -1163,7 +1164,7 @@ export struct VideoPlayerPage {
   }
   private shrinkVideoTop(): number {
     const sb = Number(AppStorage.get<number>('statusBarHeight'));
-    const safeTop = (Number.isFinite(sb) && sb > 0) ? sb : 40;   // 与 SmartGrip 取安全区的兜底值一致
+    const safeTop = isPcLikeDevice() ? 0 : ((Number.isFinite(sb) && sb > 0) ? sb : 40);   // 与 SmartGrip 取安全区的兜底值一致
     return Math.max(safeTop, 50 - 40 * this.vidShrink);
   }
   get xcW() {
@@ -1997,7 +1998,9 @@ export struct VideoPlayerPage {
   // ⭐ 全屏手势回弹刚度（固定）
   private readonly FS_SPRING_STIFFNESS: number = 28;
   // ⭐ PC/2in1 屏幕窗口固定不旋转：全屏走"窗口内全屏"分支（跳过旋转 API，手动切横屏布局）
-  private readonly isPcDevice: boolean = deviceInfo.deviceType === '2in1' || deviceInfo.deviceType === 'pc';
+  private readonly isPcDevice: boolean = isPcLikeDevice();
+  private lastSpaceKeyAt_: number = 0;
+  private lastEscKeyAt_: number = 0;
   private pcPreFsIsLs: boolean = false;  // PC 进入全屏前的 isLs，退出时恢复
   @StorageLink('da') da: boolean = false;
 
@@ -4598,7 +4601,7 @@ export struct VideoPlayerPage {
 
   // ⭐ 应用旋转模式
   private async applyRotationMode(): Promise<void> {
-    if (!this.mw) return;
+    if (!this.mw || isPcLikeDevice()) return;
 
     try {
       let orientation: window.Orientation;
@@ -5825,7 +5828,7 @@ export struct VideoPlayerPage {
       const safeVp: number = rawPx > 0 ? this.getUIContext().px2vp(rawPx) : 0;
       // 如果系统没返回安全区，用 statusBarHeight 作为兜底（与前置挖孔宽度大致相当）
       const sbHeight: number = AppStorage.get<number>('statusBarHeight') ?? 40;
-      const fallback: number = sbHeight > 0 ? sbHeight : 40;
+      const fallback: number = isPcLikeDevice() ? 0 : (sbHeight > 0 ? sbHeight : 40);
       const finalValue: number = safeVp > 0 ? safeVp : fallback;
       AppStorage.setOrCreate('safeAreaLeft', finalValue);
       logInfo(`[SafeArea] 全屏左侧安全区=${finalValue}vp (left=${leftPx} top=${topPx} fallback=${fallback})`);
@@ -7663,7 +7666,9 @@ export struct VideoPlayerPage {
       this.updateKeepScreen();
       const b = this.playbackWindow_.captureBrightness(this.mw);
       if (b !== -1) this.bri = b;
-      const r = this.mw.getWindowProperties().windowRect;
+      const props = this.mw.getWindowProperties();
+      const drawable = props.drawableRect;
+      const r = isPcLikeDevice() && drawable && drawable.width > 0 && drawable.height > 0 ? drawable : props.windowRect;
       this.sw = this.getUIContext().px2vp(r.width);
       this.cw = this.getUIContext().px2vp(r.width);
       this.ch = this.getUIContext().px2vp(r.height);
@@ -8847,6 +8852,31 @@ export struct VideoPlayerPage {
     if (this.cv) this.resetCT();
   }
 
+  /** 键盘按键：空格暂停/播放，ESC 退出全屏（输入弹层打开时不拦截，避免抢占输入）。 */
+  private handlePlayerKeyEvent = (event: KeyEvent): boolean => {
+    if (event.type !== KeyType.Down) return false;
+    if (event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+      if (!this.referenceAlive || !this.playerPageVisible || !this.fs) return false;
+      const nowEsc = Date.now();
+      if (nowEsc - this.lastEscKeyAt_ < 250) return true;
+      this.lastEscKeyAt_ = nowEsc;
+      // 与系统返回键共用收尾逻辑：先关弹层/解锁，再退出全屏。
+      return this.onBackPress();
+    }
+    if (event.keyCode !== KeyCode.KEYCODE_SPACE) return false;
+    if (!this.referenceAlive || !this.playerPageVisible) return false;
+    if (this.commentSheetVisible || this.showDanmakuSheet || this.cp || this.referenceLandscapeDanmakuOpen ||
+      this.referenceSubtitlePanelOpen || this.mp || this.mpb || this.qp || this.sp ||
+      this.showDanmakuSettingSheet || this.showFavoriteSheet || this.showSeasonSheet || this.showEpisodeSheet) {
+      return false;
+    }
+    const now = Date.now();
+    if (now - this.lastSpaceKeyAt_ < 180) return true;
+    this.lastSpaceKeyAt_ = now;
+    this.togglePP();
+    return true;
+  };
+
   /**
    * 速率值 → PlaybackSpeed 枚举索引映射
    * HarmonyOS AVPlayer.setSpeed() 接受枚举整型索引，而非直接浮点值。
@@ -8980,7 +9010,6 @@ export struct VideoPlayerPage {
       autoCancel: true,
       // ⭐ 沉浸光感（官方"对话框通道"）：THICK 玻璃 + 无光效（复用面板材质配置）
       backgroundColor: Color.Transparent,
-      systemMaterial: MaterialUtil.sheetMaterial()
     }).then((id: number) => {
       this.textSelectDialogId_ = id;
     }).catch((err: Error) => {
@@ -9329,8 +9358,81 @@ export struct VideoPlayerPage {
     return this.ar >= 1 || (this.referenceLayout && (this.fullscreenSource?.isLandscape ?? this.isLs));
   }
 
+  private pcPreFsWindowStatus_: number = -1;
+
+  /** PC/2in1：等待窗口可绘制区尺寸真正落到页面（maximize/recover 后 windowRect/drawableRect 异步变化）。 */
+  private async waitForPcWindowViewport(): Promise<void> {
+    if (!this.mw) return;
+    const ui = this.getUIContext();
+    const read = (): number[] => {
+      try {
+        const props = this.mw!.getWindowProperties();
+        const d = props.drawableRect;
+        const r = d && d.width > 0 && d.height > 0 ? d : props.windowRect;
+        return [ui.px2vp(r.width), ui.px2vp(r.height)];
+      } catch (_e) {
+        return [this.cw, this.ch];
+      }
+    };
+    let stable = 0;
+    for (let i = 0; i < 40; i++) {
+      try { this.playerViewport.refresh(); } catch (_e) {}
+      const size = read();
+      if (Math.abs(size[0] - this.cw) < 1 && Math.abs(size[1] - this.ch) < 1) {
+        if (++stable >= 2) return;
+      } else {
+        stable = 0;
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, 25));
+    }
+  }
+
+  /** PC/2in1 进入全屏：让窗口真正全屏（隐藏标题栏与任务栏、铺满整个屏幕），而不是只把内容铺满窗口。 */
+  private async enterPcFullscreenWindow(): Promise<void> {
+    if (!this.mw || !isPcLikeDevice()) return;
+    try {
+      const status: window.WindowStatusType = this.mw.getWindowStatus();
+      if (status === window.WindowStatusType.FULL_SCREEN) return;
+      this.pcPreFsWindowStatus_ = status;
+      try {
+        await this.mw.maximize(window.MaximizePresentation.ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER);
+      } catch (_e) {
+        await this.mw.maximize(window.MaximizePresentation.ENTER_IMMERSIVE);
+      }
+      logInfo(`[FSDBG] PC enter window fullscreen prevStatus=${status}`);
+      await this.waitForPcWindowViewport();
+    } catch (e) {
+      logWarn('[FSDBG] PC enter window fullscreen failed', e);
+    }
+  }
+
+  /** PC/2in1 退出全屏：恢复进入前的窗口形态（最大化→保留最大化但退出沉浸；浮窗→恢复原尺寸位置）。 */
+  private async exitPcFullscreenWindow(): Promise<void> {
+    if (!this.mw || !isPcLikeDevice()) return;
+    try {
+      const status: window.WindowStatusType = this.mw.getWindowStatus();
+      if (status !== window.WindowStatusType.FULL_SCREEN) return;
+      const prev = this.pcPreFsWindowStatus_;
+      this.pcPreFsWindowStatus_ = -1;
+      if (prev === window.WindowStatusType.MAXIMIZE) {
+        await this.mw.maximize(window.MaximizePresentation.EXIT_IMMERSIVE);
+      } else {
+        await this.mw.recover();
+      }
+      logInfo(`[FSDBG] PC exit window fullscreen prevStatus=${prev}`);
+      await this.waitForPcWindowViewport();
+    } catch (e) {
+      logWarn('[FSDBG] PC exit window fullscreen failed', e);
+    }
+  }
+
   private async prepareFullscreenEnvironment(): Promise<void> {
-    if (!this.mw || this.isPcDevice) return;  // ⭐ PC：窗口不旋转，跳过旋转准备（窗口内全屏）
+    if (!this.mw) return;
+    if (this.isPcDevice) {
+      // PC：窗口不旋转，但要让窗口真正全屏（隐藏标题栏/任务栏）。
+      await this.enterPcFullscreenWindow();
+      return;
+    }
     if (this.referenceLayout) {
       this.fullscreenDeviceOrientation.start();
       this.fullscreenDeviceOrientation.refreshRotationLock(
@@ -9353,7 +9455,11 @@ export struct VideoPlayerPage {
 
   // ⭐ 仅恢复屏幕方向和多窗口横屏状态（不管理状态栏），用于退出全屏动画期间提前执行
   private async restoreOrientationOnly(deferLandscapeMode?: boolean): Promise<void> {
-    if (!this.mw || this.isPcDevice) return;
+    if (!this.mw) return;
+    if (this.isPcDevice) {
+      await this.exitPcFullscreenWindow();
+      return;
+    }
     this.fullscreenDeviceOrientation.stop();
     await this.playbackWindow_.restoreAfterFullscreen(this.mw,
       () => this.referenceLayout ? this.fullscreenSource?.orientation : undefined,
@@ -9406,7 +9512,9 @@ export struct VideoPlayerPage {
   private syncFullscreenWindowRect(acceptOther: boolean): void {
     if (!this.referenceAlive || !this.mw) return;
     try {
-      const rect = this.mw.getWindowProperties().windowRect;
+      const props = this.mw.getWindowProperties();
+      const drawable = props.drawableRect;
+      const rect = isPcLikeDevice() && drawable && drawable.width > 0 && drawable.height > 0 ? drawable : props.windowRect;
       const ui = this.getUIContext();
       const w = ui.px2vp(rect.width);
       const h = ui.px2vp(rect.height);
@@ -9651,7 +9759,7 @@ export struct VideoPlayerPage {
     // ⭐ 动画关闭：瞬时切换，无过渡动画
     if (!this.fsAnimOn) {
       this.fsPanProgress = 0;  // ⭐ 复位全屏进度，避免非全屏布局读到残值
-      this.restoreOrientationOnly();
+      await this.restoreOrientationOnly();
       this.fs = false;
       this.pcSyncLayoutToFs(false);  // ⭐ PC：恢复进入前布局方向
       this.updateIsLandscapeVertical();
@@ -11964,7 +12072,6 @@ export struct VideoPlayerPage {
           // ⭐ 高度按菜单项数量算：标题区 ~110 + 每项 48+10，避免新增菜单项后最后一项被裁切
           height: 110 + this.mo_.length * 58,
           backgroundColor: Color.Transparent,
-          systemMaterial: MaterialUtil.sheetMaterial(),
           dragBar: true,
           showClose: false,
           onDisappear: () => {
@@ -11994,7 +12101,6 @@ export struct VideoPlayerPage {
           // ⭐ 高度按画质选项数量动态计算，避免底部选项被裁切（标题~36 + 选项数*(48+10) + 底部留白）
           height: 90 + this.getQlList().length * 58,
           backgroundColor: Color.Transparent,
-          systemMaterial: MaterialUtil.sheetMaterial(),
           dragBar: true,
           showClose: false,
           onDisappear: () => {
@@ -12006,7 +12112,6 @@ export struct VideoPlayerPage {
         .bindSheet($$this.showFavoriteSheet, this.favoriteSheetContent(), {
           height: this.selectionSheetHeight(410),
           backgroundColor: Color.Transparent,
-          systemMaterial: MaterialUtil.sheetMaterial(),
           dragBar: true,
           showClose: false,
           onWillDismiss: (action: DismissSheetAction) => {
@@ -12024,7 +12129,6 @@ export struct VideoPlayerPage {
         .bindSheet($$this.showSeasonSheet, this.seasonSheetContent(), {
           height: this.selectionSheetHeight(400),
           backgroundColor: Color.Transparent,
-          systemMaterial: MaterialUtil.sheetMaterial(),
           dragBar: true,
           showClose: false,
           onDisappear: () => {
@@ -12066,6 +12170,13 @@ export struct VideoPlayerPage {
               dividerHeight: this.referenceLandscapeAreaHeight(),
               handleId: 'reference-landscape-resize-handle',
               handleLabel: '拖动调节视频区和简介区大小',
+              panelCollapsed: this.referenceSidePanelCollapsed,
+              showToggle: this.referenceLayout && this.isLs && !this.fs && !this.isAnimatingToFS && !this.isLightsOff,
+              windowWidth: this.cw,
+              toggleId: 'reference-landscape-panel-toggle',
+              toggleLabel: '收起简介与评论',
+              expandLabel: '展开简介与评论',
+              onTogglePanel: () => { this.toggleReferenceSidePanel(); },
               onResizeStart: () => this.referenceLandscapeBeginResize(),
               onResizeUpdate: (offset: number) => this.referenceLandscapeResize(offset),
               onResizeEnd: (offset: number, cancelled: boolean) => {
@@ -12537,7 +12648,6 @@ export struct VideoPlayerPage {
     .bindSheet($$this.showEpisodeSheet, this.episodeSheetContent(), {
       height: this.selectionSheetHeight(this.pagesForCurrentVideo().length > 4 ? 400 : 280),
       backgroundColor: Color.Transparent,
-      systemMaterial: MaterialUtil.sheetMaterial(),
       dragBar: true,
       showClose: false,
       onDisappear: () => {
@@ -12564,6 +12674,9 @@ export struct VideoPlayerPage {
       .opacity(this.coverMorphReturnEarlyHide ? 0 :
         (1 - this.coverMorphFallbackExitProgress * 0.08))
       .hitTestBehavior(this.coverMorphReturning ? HitTestMode.None : HitTestMode.Default)
+      .focusable(true)
+      .defaultFocus(true)
+      .onKeyEventDispatch((event: KeyEvent): boolean => this.handlePlayerKeyEvent(event))
   }
 
   // ⭐ 选集弹窗内容
@@ -13072,6 +13185,8 @@ export struct VideoPlayerPage {
   }
 
   private referenceSafeTop(): number {
+    // PC 自由窗口没有手机状态栏；若沿用缓存的 40vp，播放器上方会空出一条黑色未利用区域。
+    if (isPcLikeDevice()) return 0;
     return AppStorage.get<number>('realStatusBarHeight') || AppStorage.get<number>('statusBarHeight') || 40;
   }
 
@@ -13265,6 +13380,29 @@ export struct VideoPlayerPage {
   private exitSplitHandleOpacity(): number {
     if (!this.fs || this.fsLerpDir !== 2) return 1;
     return Math.max(0, Math.min(1, (1 - this.fsPanProgress) / 0.3));
+  }
+
+  /** 收起/展开横屏右侧的简介/评论/相关视频面板：不进入全屏，只让播放区铺满窗口（非全屏沉浸观看）。 */
+  private toggleReferenceSidePanel(): void {
+    if (!this.referenceLayout || !this.isLs || this.fs || this.isAnimatingToFS || this.isLightsOff) return;
+    if (this.referenceLandscapeResizeActive) return;
+    const collapse = !this.referenceSidePanelCollapsed;
+    this.referenceSidePanelCollapsed = collapse;
+    const apply = (): void => {
+      this.referenceLandscapeExpandProgress = collapse ? 1 : 0;
+    };
+    try {
+      this.getUIContext().animateTo({
+        expectedFrameRateRange: { min: 60, max: 120, expected: 120 },
+        duration: 260, curve: Curve.FastOutSlowIn
+      }, apply);
+    } catch (_e) {
+      apply();
+    }
+    if (collapse) {
+      this.cancelDelayHide();
+      if (this.cv) this.resetCT();
+    }
   }
 
   private referenceLandscapeResize(offset: number): void {
@@ -15950,10 +16088,9 @@ export struct VideoPlayerPage {
     }
     if (action === 'copy') { this.referenceCopyLink(); return; }
     if (action.startsWith('share:')) {
-      const data = new systemShare.SharedData({ utd: 'general.hyperlink', content: this.referenceVideoLink(), title: this.vi.title });
-      this.referenceShareController = new systemShare.ShareController(data);
-      try { await this.referenceShareController.show(this.getUIContext().getHostContext() as common.UIAbilityContext, {}); }
-      catch (error) { logWarn('打开分享面板失败', error); }
+      // API 23（KaihongOS）没有 @kit.ShareKit（systemShare 系统分享面板）：分享降级为复制链接
+      this.referenceClosePortraitSettings();
+      await this.referenceCopyLink();
       return;
     }
     if (action === 'cache') { this.referenceClosePortraitSettings(); this.startCacheCurrentVideo(); return; }

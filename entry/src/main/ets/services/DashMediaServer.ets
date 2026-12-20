@@ -195,7 +195,7 @@ export class DashMediaServer {
 
   /** 启动服务：监听 127.0.0.1:0（自动分配端口） */
   async start(): Promise<void> {
-    const server = socket.constructTCPSocketServerInstance();
+    const server: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
     this.server = server;
     server.on('connect', (conn: socket.TCPSocketConnection) => {
       this.handleConnection(conn);
@@ -205,7 +205,7 @@ export class DashMediaServer {
     // socket.NetAddress 的 address 字段为 string
     const addr: socket.NetAddress = { address: '127.0.0.1', family: 1, port: 0 };
     await server.listen(addr);
-    const localAddr = await server.getLocalAddress();
+    const localAddr: socket.NetAddress = await server.getLocalAddress();
     this.port = localAddr.port ?? 0;
     console.info(`${TAG} 转播站已启动 127.0.0.1:${this.port}`);
   }

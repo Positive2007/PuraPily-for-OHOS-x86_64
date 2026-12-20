@@ -1,10 +1,11 @@
-import { uiMaterial } from '@kit.ArkUI';
-import { deviceInfo } from '@kit.BasicServicesKit';
 import { ShellMaterial } from './ShellMaterial';
 import { OriginalMaterialProbe } from './OriginalMaterialProbe';
 
-// Used inside Navigation's custom title so the public immersive material is in
-// its documented scope. The caller controls whether to use this experiment.
+/**
+ * 控制中心外壳材质（API 23 降级版）。
+ * 原实现依赖 API 26 的 uiMaterial.Material / ImmersiveMaterial / systemMaterial；
+ * API 23（KaihongOS）没有这些接口，统一走 ShellMaterial（半透明底 + backgroundEffect 模糊）。
+ */
 export class ImmersiveShellMaterial implements AttributeModifier<CommonAttribute> {
   private enabled: boolean;
   private style: number;
@@ -22,24 +23,10 @@ export class ImmersiveShellMaterial implements AttributeModifier<CommonAttribute
 
   applyNormalAttribute(instance: CommonAttribute): void {
     OriginalMaterialProbe.inspect(instance);
-    if (deviceInfo.sdkApiVersion < 26) {
-      if (this.fallback) { new ShellMaterial(this.captureMode).applyNormalAttribute(instance); }
-      return;
+    if (this.fallback) {
+      new ShellMaterial(this.captureMode).applyNormalAttribute(instance);
+    } else {
+      instance.backgroundColor(Color.Transparent).backgroundEffect(undefined);
     }
-    if (!this.enabled) {
-      instance.systemMaterial(uiMaterial.Material.empty);
-      if (this.fallback) { new ShellMaterial(this.captureMode).applyNormalAttribute(instance); }
-      else { instance.backgroundColor(Color.Transparent).backgroundEffect(undefined); }
-      return;
-    }
-    const styles: uiMaterial.ImmersiveStyle[] = [uiMaterial.ImmersiveStyle.ULTRA_THIN,
-      uiMaterial.ImmersiveStyle.THIN, uiMaterial.ImmersiveStyle.REGULAR,
-      uiMaterial.ImmersiveStyle.THICK, uiMaterial.ImmersiveStyle.ULTRA_THICK];
-    const style: uiMaterial.ImmersiveStyle = styles[Math.max(0, Math.min(4, this.style))];
-    instance.backgroundColor(Color.Transparent).backgroundEffect(undefined)
-      .systemMaterial(new uiMaterial.ImmersiveMaterial({
-        style: style, materialColor: Color.Transparent, applyShadow: false,
-        colorInvert: false, interactive: false, lightEffect: this.light ? {} : null
-      }));
   }
 }

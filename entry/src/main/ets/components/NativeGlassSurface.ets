@@ -1,9 +1,9 @@
 import { GlassKind, GlassMaterial, GlassOverrides } from '../utils/GlassMaterial';
 
 /**
- * 统一的玻璃材质面：Navigation 标题栏作用域里那一层材质与它的降级都收敛在这里。
+ * 统一的玻璃材质面：API 23（KaihongOS）没有 systemMaterial 沉浸光感材质，
+ * 统一走降级配方（backgroundBlurStyle + backgroundColor）。
  * 调用方只保留自己的外壳尺寸、id 与业务内容；配方一律由 GlassMaterial 提供。
- * 两套内容卡片与音量/亮度条体系不使用本组件。
  */
 @Component
 export struct NativeGlassSurface {
@@ -43,21 +43,12 @@ export struct NativeGlassSurface {
   }
 
   build() {
-    if (this.supported) {
-      Stack({ alignContent: this.centerContent ? Alignment.Center : Alignment.TopStart }) { this.content() }
-        .width(this.surfaceWidth).height(this.surfaceHeight).borderRadius(this.radius)
-        .position({ x: this.insetX, y: this.insetY })
-        .systemMaterial(GlassMaterial.create(this.glassKind(), this.dark, this.overrides()))
-        .id(this.surfaceId).onTouch((_event: TouchEvent) => {})
-        .onClick(() => this.press())
-    } else {
-      Stack({ alignContent: this.centerContent ? Alignment.Center : Alignment.TopStart }) { this.content() }
-        .width(this.surfaceWidth).height(this.surfaceHeight).borderRadius(this.radius)
-        .position({ x: this.insetX, y: this.insetY })
-        .backgroundBlurStyle(GlassMaterial.fallbackBlur(this.glassKind()))
-        .backgroundColor(GlassMaterial.fallbackColor(this.glassKind(), this.dark))
-        .id(this.surfaceId).onTouch((_event: TouchEvent) => {})
-        .onClick(() => this.press())
-    }
+    Stack({ alignContent: this.centerContent ? Alignment.Center : Alignment.TopStart }) { this.content() }
+      .width(this.surfaceWidth).height(this.surfaceHeight).borderRadius(this.radius)
+      .position({ x: this.insetX, y: this.insetY })
+      .backgroundBlurStyle(GlassMaterial.fallbackBlur(this.glassKind()))
+      .backgroundColor(GlassMaterial.fallbackColor(this.glassKind(), this.dark))
+      .id(this.surfaceId).onTouch((_event: TouchEvent) => {})
+      .onClick(() => this.press())
   }
 }

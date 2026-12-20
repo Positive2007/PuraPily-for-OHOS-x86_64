@@ -24,8 +24,7 @@ import { publishHomeScrollOffset, scrollHomeFeedToTop } from '../utils/HomeScrol
  * - 2列直播卡片网格
  * - 下拉刷新 + 上拉加载更多
  */
-import { mediaquery, display, LazyColumnLayout, LazyColumnLayoutAttribute,
-  LengthMetrics } from '@kit.ArkUI';
+import { mediaquery, display, LengthMetrics } from '@kit.ArkUI';
 import { logInfo, logWarn, logError } from '../utils/Logger';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
@@ -59,7 +58,7 @@ export struct LivePage {
   private readingPosition: HomeChannelReadingPosition = new HomeChannelReadingPosition();
   private revealedCardIds: Set<string> = new Set<string>();
   @StorageLink('pageWallpaperEnabled') pageWallpaperEnabled: boolean = false;
-  @StorageLink('floatingBottomBar') floatingBottomBar: boolean = true;
+  @StorageLink('floatingBottomBar') floatingBottomBar: boolean = false;
   @StorageLink('navIndicatorHeight') navIndicatorHeight: number = 0;
   @StorageProp('videoCardEdgeLight') videoCardEdgeLight: boolean = false;
   @StorageLink('isDarkMode') isDarkMode: boolean = false;
@@ -608,7 +607,7 @@ export struct LivePage {
       Column() {
         Refresh({ refreshing: $$this.isRefreshing, builder: this.customRefreshComponent() }) {
           Scroll(this.scroller) {
-            LazyColumnLayout() {
+            Column() {
               // ⭐ 关注的UP主正在直播区块（信息流上方，需要登录）
               if (this.followedLiveRooms.length > 0 && !(this.isLoading && this.dataSource.totalCount() === 0)) {
                 Column() {
@@ -688,30 +687,31 @@ export struct LivePage {
                 .height(300)
                 .justifyContent(FlexAlign.Center)
               } else {
-                LazyVGridLayout() {
+                // API 23 没有 LazyVGridLayout / LazyVWaterFlowLayout（API 26 懒加载布局），降级为 Flex 换行 + 百分比列宽。
+                Flex({ wrap: FlexWrap.Wrap }) {
                   LazyForEach(this.dataSource, (room: LiveFeedRoom, index: number) => {
-                    HomeChannelCardEntrance({
-                      cardKey: String(room.roomId), gridId: 'home-live-grid',
-                      channelIndex: 1, entranceRows: this.entranceRows, cellIndex: index, rowColumns: this.gridColumns,
-                      rowWidth: this.gridWidth - 24, columnGap: this.cardListMargin,
-                      readingPosition: this.readingPosition,
-                      revealedCardIds: this.revealedCardIds
-                    }) {
-                      this.LiveCard(room)
-                    }
+                    Column() {
+                      HomeChannelCardEntrance({
+                        cardKey: String(room.roomId), gridId: 'home-live-grid',
+                        channelIndex: 1, entranceRows: this.entranceRows, cellIndex: index, rowColumns: this.gridColumns,
+                        rowWidth: this.gridWidth - 24, columnGap: this.cardListMargin,
+                        readingPosition: this.readingPosition,
+                        revealedCardIds: this.revealedCardIds
+                      }) {
+                        this.LiveCard(room)
+                      }
+                    }.width(this.gridColumns >= 3 ? '33.33%' : (this.gridColumns === 2 ? '50%' : '100%'))
+                      .padding({ left: this.cardListMargin / 2, right: this.cardListMargin / 2, bottom: this.cardListMargin })
                   }, (room: LiveFeedRoom, index: number) => `${room.roomId}_${index}`)
                 }
                 .width(this.gridWidth)
-                .columnsTemplate('1fr '.repeat(this.gridColumns).trim())
                 .id('home-live-grid')
-                .columnsGap(LengthMetrics.vp(this.cardListMargin)).rowsGap(LengthMetrics.vp(this.cardListMargin))
                 .padding({
                   left: 12,
                   right: 12,
                   bottom: 4
                 })
                 .backgroundColor('transparent')
-                .clip(false)
 
                 // 底部加载提示
                 if (this.isLoadingMore) {

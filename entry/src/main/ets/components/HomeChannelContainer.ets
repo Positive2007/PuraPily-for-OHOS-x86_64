@@ -18,7 +18,7 @@ import { PgcChannelPage } from '../pages/PgcChannelPage';
 import { RegionChannelPage } from '../pages/RegionChannelPage';
 import { HOME_CHANNEL_CURVE, HOME_CHANNEL_DURATION } from '../utils/HomeChannelMotion';
 import { FrameCallback } from '@ohos.arkui.UIContext';
-import { IReusableInfo } from '@kit.ArkUI';
+import { KaiReusableInfo } from '../utils/KaiCompat';
 import { HomeRefreshReusePools } from '../utils/HomeRefreshReusePools';
 
 const HIDDEN_RECOMMEND_CARD_LIMIT: number = 8;
@@ -124,7 +124,7 @@ export struct HomeChannelContainer {
   private channelInitDone: boolean = false;
   private artworkTransition: boolean = false;
   private artworkReleaseTimer: number = -1;
-  private recommendReusePool?: IReusableInfo;
+  private recommendReusePool?: KaiReusableInfo;
   private recommendReuseCapacity: number = 0;
   private recommendTrimTimer: number = -1;
   private recommendTrimRevision: number = 0;
@@ -151,7 +151,7 @@ export struct HomeChannelContainer {
     this.scheduleRecommendPoolTrim();
   }
 
-  private setChannelReusePool(channel: number, pool?: IReusableInfo): void {
+  private setChannelReusePool(channel: number, pool?: KaiReusableInfo): void {
     this.cancelRecommendPoolTrim();
     this.refreshReusePools.register(channel, pool);
     if (!pool) {
@@ -182,7 +182,7 @@ export struct HomeChannelContainer {
     }
   }
 
-  private setRecommendReusePool(pool?: IReusableInfo): void {
+  private setRecommendReusePool(pool?: KaiReusableInfo): void {
     this.cancelRecommendPoolTrim();
     this.recommendReusePool = pool;
     this.recommendReuseCapacity = pool?.maxCount ?? 0;
@@ -402,7 +402,7 @@ export struct HomeChannelContainer {
         Stack() {
           if (this.channelRequested(2)) {
             HomePage({ feedSearchHeight: this.feedSearchHeight(2), externalScroller: this.externalScroller,
-              onCardReusePool: (pool?: IReusableInfo) => this.setRecommendReusePool(pool),
+              onCardReusePool: (pool?: KaiReusableInfo) => this.setRecommendReusePool(pool),
               onCardRefreshState: (refreshing: boolean) => this.onCardRefreshState(2, refreshing),
               onCardScrolling: (scrolling: boolean) => this.onCardScrolling(2, scrolling) })
           }
@@ -426,7 +426,7 @@ export struct HomeChannelContainer {
             PgcChannelPage({ feedSearchHeight: this.feedSearchHeight(4), seasonType: 1, channelIndex: 4, prepareOffscreenRows: this.channelHasSettled(4),
               onCardRefreshState: (refreshing: boolean) => this.onCardRefreshState(4, refreshing),
               onCardScrolling: (scrolling: boolean) => this.onCardScrolling(4, scrolling),
-              onCardReusePool: (pool?: IReusableInfo) => this.setChannelReusePool(4, pool) })
+              onCardReusePool: (pool?: KaiReusableInfo) => this.setChannelReusePool(4, pool) })
           }
         }.width('100%').height('100%').visibility(this.slotVisibility(4))
         Stack() {
@@ -434,7 +434,7 @@ export struct HomeChannelContainer {
             PgcChannelPage({ feedSearchHeight: this.feedSearchHeight(5), seasonType: 2, channelIndex: 5, prepareOffscreenRows: this.channelHasSettled(5),
               onCardRefreshState: (refreshing: boolean) => this.onCardRefreshState(5, refreshing),
               onCardScrolling: (scrolling: boolean) => this.onCardScrolling(5, scrolling),
-              onCardReusePool: (pool?: IReusableInfo) => this.setChannelReusePool(5, pool) })
+              onCardReusePool: (pool?: KaiReusableInfo) => this.setChannelReusePool(5, pool) })
           }
         }.width('100%').height('100%').visibility(this.slotVisibility(5))
       }

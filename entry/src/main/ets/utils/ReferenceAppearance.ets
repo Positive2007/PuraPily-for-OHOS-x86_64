@@ -24,7 +24,7 @@ export async function initializeReferenceAppearance(context: common.UIAbilityCon
   AppStorage.setOrCreate('otherCardGlassThickness', ['ultra-thin', 'thin', 'regular', 'thick', 'ultra-thick'].includes(otherThickness) ? otherThickness : 'thick');
   AppStorage.setOrCreate('bottomBarAutoHide', await pref.get('bottomBarAutoHide', true) as boolean);
   AppStorage.setOrCreate('commentEntryAutoHide', await pref.get('commentEntryAutoHide', true) as boolean);
-  AppStorage.setOrCreate('floatingBottomBar', await pref.get('floatingBottomBar', true) as boolean);
+  AppStorage.setOrCreate('floatingBottomBar', await pref.get('floatingBottomBar', false) as boolean);
   AppStorage.setOrCreate('bottomBarSmartGrip', await pref.get('bottomBarSmartGrip', false) as boolean);
   AppStorage.setOrCreate('wallpaper', await pref.get('wallpaper', 'builtin') as string);
   AppStorage.setOrCreate('customWallpaper', await pref.get('customWallpaper', '') as string);

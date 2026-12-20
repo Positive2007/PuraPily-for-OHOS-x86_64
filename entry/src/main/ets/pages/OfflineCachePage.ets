@@ -89,10 +89,7 @@ struct OfflineRowCard {
   }
 
   private menuOptions(): MenuOptions {
-    if (GlassMaterial.supported()) {
-      return { placement: Placement.BottomRight, enableArrow: false, borderRadius: 24,
-        systemMaterial: GlassMaterial.create('menu', this.dark) };
-    }
+    // API 23（KaihongOS）没有 MenuOptions.systemMaterial：只走磨砂 + 半透明底色降级
     return { placement: Placement.BottomRight, enableArrow: false, borderRadius: 24,
       backgroundBlurStyle: GlassMaterial.fallbackBlur('menu'),
       backgroundColor: GlassMaterial.fallbackColor('headerRegular', this.dark) };

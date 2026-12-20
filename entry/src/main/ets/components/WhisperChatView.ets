@@ -1,11 +1,9 @@
 import { HeaderBackButton } from './HeaderBackButton';
-import { gradientTitleBarStyle } from '../utils/HeaderStyle';
 import { PageWallpaper } from './PageWallpaper';
 import { formatMessageTime } from '../utils/MessageData';
 // WhisperChatView.ets — 私聊聊天视图（可复用组件：聊天页/消息页分栏右侧共用）
 import { LengthMetrics, curves, window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { HdsNavigation, DividerShowType, HdsNavigationTitleMode, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
 import { logInfo, logWarn, logError, errMsg } from '../utils/Logger';
 import { ImGrpcService, ImFetchResult } from '../services/ImGrpcService';
 import { getUserInfo, prefetchVideoPlayback } from '../api/BilibiliApi';
@@ -118,29 +116,6 @@ export struct WhisperChatView {
     this.previewSinkScale = this.showPreview ? 1.05 : 1.0;
     this.previewSinkY = 0;
   }
-  /** 系统级沉浸光感材质（毛玻璃来源，探测后设置） */
-  @State customMaterialType: hdsMaterial.MaterialType = hdsMaterial.MaterialType.ADAPTIVE;
-  @State customMaterialLevel: hdsMaterial.MaterialLevel = hdsMaterial.MaterialLevel.ADAPTIVE;
-
-  /**
-   * 探测设备支持的沉浸光感材质；不支持则降级 ADAPTIVE（避免系统资源解析失败闪烁）
-   */
-  private probeImmersiveMaterial(): void {
-    try {
-      const types: Array<hdsMaterial.MaterialType> = hdsMaterial.getSystemMaterialTypes();
-      if (types && types.includes(hdsMaterial.MaterialType.IMMERSIVE)) {
-        this.customMaterialType = hdsMaterial.MaterialType.IMMERSIVE;
-      } else {
-        this.customMaterialType = hdsMaterial.MaterialType.ADAPTIVE;
-      }
-      this.customMaterialLevel = hdsMaterial.MaterialLevel.EXQUISITE;
-      logInfo(`[WhisperChat] 沉浸光感材质类型: ${this.customMaterialType}`);
-    } catch (e) {
-      this.customMaterialType = hdsMaterial.MaterialType.ADAPTIVE;
-      this.customMaterialLevel = hdsMaterial.MaterialLevel.EXQUISITE;
-    }
-  }
-
   /**
    * 自己消息气泡背景：跟随全局主题色；主题色过亮时压暗 25%，保证白字可读
    * （与竖屏聊天页 WhisperDetailPage 完全一致）
@@ -186,7 +161,6 @@ export struct WhisperChatView {
   async aboutToAppear(): Promise<void> {
     this.alive = true;
     this.refreshTimer = setInterval(() => { this.refreshMessages(); }, 5000);
-    this.probeImmersiveMaterial();
     // ⭐ 官方聊天页键盘方案：RESIZE 压缩窗口高度（消息区/输入栏自然位于键盘上方），
     //    表情面板作为 RichEditor.customKeyboard 参与避让
     try {
@@ -767,8 +741,8 @@ export struct WhisperChatView {
   }
 
   build() {
-    // ⚠️ HdsNavigation 顶部渐变模糊标题栏（与竖屏聊天页同款 GRADIENT_BLUR）
-    HdsNavigation() {
+    // API 23（KaihongOS）没有 @kit.UIDesignKit 的 HdsNavigation：改为普通 Stack + 顶部模糊标题栏覆盖层
+    Stack({ alignContent: Alignment.Top }) {
       Stack({ alignContent: Alignment.Top }) {
         PageWallpaper()
       // ── 背景层（全局壁纸三分支，与聊天页/消息页一致）──
@@ -936,24 +910,18 @@ export struct WhisperChatView {
       .translate({ y: this.previewSinkY })
       .animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, curve: curves.interpolatingSpring(0, 1, 228, 22) })
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-    }
-    .titleBar({
-      avoidLayoutSafeArea: true,
-      padding: { start: LengthMetrics.vp(16), end: LengthMetrics.vp(16) },
-      style: gradientTitleBarStyle(this.isDarkMode),
-      content: {
-          divider: { showType: DividerShowType.OFF },
-        title: { mainTitle: '' },
-        stackBuilder: (): void => {
-          this.headerContentWithBack();
-        }
+      // 顶栏覆盖层：头像 + 昵称 + 返回按钮（原 HdsNavigation 渐变模糊标题栏的降级实现）
+      Stack() {
+        this.headerContentWithBack()
       }
-    })
-    .titleMode(HdsNavigationTitleMode.MINI)
-    .hideBackButton(true)
-    .mode(NavigationMode.Stack)
-    // ★ 不 bindToScrollable：绑定后标题栏会参与 CoordScroll 协调滚动，滚动时随内容位移，
-    //    顶部模糊会被带走消失。去掉绑定后标题栏固定，模糊由统一的渐变标题样式常驻
+      .width('100%')
+      .height(56 + this.statusBarHeight)
+      .padding({ left: 16, right: 16, top: this.statusBarHeight })
+      .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+      .backgroundColor(this.isDarkMode ? '#80202228' : '#80FFFFFF')
+      .position({ x: 0, y: 0 })
+      .hitTestBehavior(HitTestMode.Transparent)
+    }
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .width('100%')
     .height('100%')

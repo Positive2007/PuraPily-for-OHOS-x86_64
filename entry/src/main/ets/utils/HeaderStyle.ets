@@ -1,25 +1,11 @@
-import { LengthMetrics } from '@kit.ArkUI';
-import { ScrollEffectType, TitleBarStyleOptions } from '@kit.UIDesignKit';
-
 // Finish the native gradient inside the title instead of extending over body content.
 export const HEADER_GRADIENT_EXTRA_HEIGHT: number = 0;
 
-/** HDS navigation pages share the same native gradient blur and title contrast. */
-export function gradientTitleBarStyle(dark: boolean): TitleBarStyleOptions {
-  return {
-    scrollEffectOpts: {
-      enableScrollEffect: true,
-      scrollEffectType: ScrollEffectType.GRADIENT_BLUR,
-      blurEffectiveStartOffset: LengthMetrics.vp(0),
-      blurEffectiveEndOffset: LengthMetrics.vp(20)
-    },
-    originalStyle: {
-      backgroundStyle: { backgroundColor: Color.Transparent, blurRadius: 20, maskExtraHeight: HEADER_GRADIENT_EXTRA_HEIGHT },
-      contentStyle: { titleStyle: { mainTitleColor: dark ? '#F2F4F8' : '#18191C' } }
-    },
-    scrollEffectStyle: {
-      backgroundStyle: { backgroundColor: Color.Transparent, blurRadius: 20, maskExtraHeight: HEADER_GRADIENT_EXTRA_HEIGHT },
-      contentStyle: { titleStyle: { mainTitleColor: dark ? '#F2F4F8' : '#18191C' } }
-    }
-  };
+/**
+ * API 23（KaihongOS）没有 @kit.UIDesignKit 的 HdsNavigation / TitleBarStyleOptions /
+ * ScrollEffectType：渐变模糊标题栏样式已不再需要，页面改用普通 Stack 顶栏 + 背景模糊。
+ * 保留此导出避免调用方编译失败（已无实际作用）。
+ */
+export function gradientTitleBarStyle(_dark: boolean): Object {
+  return {};
 }

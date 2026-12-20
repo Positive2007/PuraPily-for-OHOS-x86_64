@@ -1,6 +1,7 @@
 import { window } from '@kit.ArkUI';
 import type { common } from '@kit.AbilityKit';
 import { StatusBarUtils } from '../utils/StatusBarUtils';
+import { isPcLikeDevice } from '../utils/PcDevice';
 
 export class PlaybackWindow {
   private originalBrightness: number = -1;
@@ -58,12 +59,13 @@ export class PlaybackWindow {
       }
       const hideStatusBar = AppStorage.get<boolean>('hideStatusBar') ?? false;
       await StatusBarUtils.setSystemBars(win, !hideStatusBar, true);
-      await win.setPreferredOrientation(this.preferredOrientation());
+      if (!isPcLikeDevice()) await win.setPreferredOrientation(this.preferredOrientation());
     } catch (_) {}
   }
 
   async restoreAfterFullscreen(win: window.Window, getOrigin: () => window.Orientation | undefined,
     onPortraitLock: () => void, deferLandscapeMode: boolean = false): Promise<void> {
+    if (isPcLikeDevice()) return;
     this.landscapeExitPending = deferLandscapeMode;
     try {
       const origin = getOrigin();
@@ -84,6 +86,7 @@ export class PlaybackWindow {
   }
 
   async prepareFullscreen(win: window.Window, landscape: () => boolean): Promise<void> {
+    if (isPcLikeDevice()) return;
     const enableLandscape = win.enableLandscapeMultiWindow().catch(() => {});
     await win.setPreferredOrientation(landscape()
       ? window.Orientation.AUTO_ROTATION_LANDSCAPE : window.Orientation.AUTO_ROTATION_PORTRAIT);

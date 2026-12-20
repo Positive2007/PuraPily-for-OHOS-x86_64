@@ -1,6 +1,6 @@
 import { GlassMaterial } from '../utils/GlassMaterial';
 
-/** Keep controls inside the material's title scope so native touch effects reach it. */
+/** 胶囊玻璃按钮（API 23 降级版）：无 systemMaterial 沉浸光感材质，改用系统磨砂 + 半透明底色。 */
 @Component
 export struct NativeGlassCapsule {
   @Prop capsuleWidth: number = 104;
@@ -9,71 +9,23 @@ export struct NativeGlassCapsule {
   @Prop colorInvert: boolean = true;
   @Prop applyShadow: boolean = true;
   @Prop overlayContent: boolean = false;
-  // Scrollable menus must keep their ancestor Scroll in the gesture chain.
   @Prop allowAncestorGestures: boolean = false;
   @Prop nativePressFeedback: boolean = false;
-  // Menus share one stationary Navigation title instead of moving nested scopes.
   @Prop withinMaterialScope: boolean = false;
   onActivate?: () => void;
   @BuilderParam content: () => void;
-  @State private supported: boolean = false;
-
-  aboutToAppear(): void {
-    this.supported = GlassMaterial.supported();
-  }
-
-  @Builder
-  private interactiveTitle() {
-    this.materialControl(true)
-  }
-
-  @Builder
-  private materialControl(titleInset: boolean) {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Button({ type: ButtonType.Normal, stateEffect: this.nativePressFeedback }) {
-        if (!this.overlayContent) { this.content() }
-      }
-        .width(this.capsuleWidth).height(this.capsuleHeight)
-        .padding(0).backgroundColor(Color.Transparent)
-        .position({ x: titleInset ? 16 : 0, y: titleInset ? 16 : 0 })
-        .borderRadius(this.cornerRadius >= 0 ? this.cornerRadius : this.capsuleHeight / 2)
-        .systemMaterial(GlassMaterial.create('capsule', true, { inverted: this.colorInvert, shadow: this.applyShadow }))
-        .hitTestBehavior(this.allowAncestorGestures ? HitTestMode.Default : HitTestMode.BLOCK_HIERARCHY)
-        .onTouch((_event: TouchEvent) => {})
-        .onClick(() => this.onActivate?.())
-        .id('profile-header-actions-material')
-    }.width(this.capsuleWidth + (titleInset ? 32 : 0)).height(this.capsuleHeight + (titleInset ? 32 : 0))
-  }
+  @StorageLink('isDarkMode') dark: boolean = true;
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.supported) {
-        if (this.withinMaterialScope) {
-          this.materialControl(false)
-        } else {
-          Navigation() { Column().height(0) }
-            .width(this.capsuleWidth + 32).height(this.capsuleHeight + 32)
-            .position({ x: -16, y: -16 }).mode(NavigationMode.Stack)
-            .title({ builder: this.interactiveTitle, height: this.capsuleHeight + 32 }, {
-              barStyle: BarStyle.STACK, backgroundColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE
-            })
-            .hideBackButton(true).hideToolBar(true)
-            .backgroundColor(Color.Transparent).clip(false)
-        }
-        if (this.overlayContent) {
-          // Keep glyphs out of the material title's resizing render cache. The
-          // underlying native Button remains the material and touch receiver.
-          Stack() { this.content() }
-            .width(this.capsuleWidth).height(this.capsuleHeight)
-            .hitTestBehavior(HitTestMode.Transparent)
-        }
-      } else {
-        Row() { this.content() }
-          .width(this.capsuleWidth).height(this.capsuleHeight)
-          .borderRadius(this.cornerRadius >= 0 ? this.cornerRadius : this.capsuleHeight / 2)
-          .backgroundBlurStyle(BlurStyle.COMPONENT_THIN)
-          .onClick(() => this.onActivate?.())
-      }
+      Row() { this.content() }
+        .width(this.capsuleWidth).height(this.capsuleHeight)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(this.cornerRadius >= 0 ? this.cornerRadius : this.capsuleHeight / 2)
+        .backgroundBlurStyle(GlassMaterial.fallbackBlur('capsule'))
+        .backgroundColor(GlassMaterial.fallbackColor('capsule', this.dark))
+        .clip(true)
+        .onClick(() => this.onActivate?.())
     }.width(this.capsuleWidth).height(this.capsuleHeight).clip(false)
   }
 }
