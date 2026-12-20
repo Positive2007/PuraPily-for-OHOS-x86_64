@@ -1,0 +1,2076 @@
+import { AdjustmentMotion } from '../controlcenter/model/AdjustmentMotion';
+import { playbackMenuOptions } from '../utils/PlaybackMenuStyle';
+import { PortraitQuality } from './ReferencePortraitSettings';
+import { PlayerLevelBar } from './PlayerLevelBar';
+import { FollowGlassButton } from '../components/FollowGlassButton';
+import { playbackHdrUiFilter } from '../utils/PlaybackHdrUi';
+import { HeaderGlassControl } from './HeaderGlassControl';
+import { HeaderBackButton } from './HeaderBackButton';
+import { NativeGlassInput } from './NativeGlassInput';
+import { PlayerBottomPlaybackMenu } from './PlayerBottomPlaybackMenu';
+// VideoControls.ets - 视频/直播播放控制组件
+// materialStyle: 0~4 对应 ImmersiveStyle (ULTRA_THIN=0, THIN=1, REGULAR=2, THICK=3, ULTRA_THICK=4)
+import { PlayerStatusSampler } from '../utils/PlayerStatusSampler';
+import { curves, uiMaterial } from '@kit.ArkUI';
+import { SeekThumb } from '../model/SeekThumb';
+import { MaterialUtil } from '../utils/MaterialUtil';
+import { ImmersiveLightWrapper } from './ImmersiveLightWrapper';
+import { bufferedTrack } from '../utils/BufferedTrack';
+
+
+/**
+ * 横屏全屏顶栏（ReferenceLandscapeFullscreenControls）的几何口径。
+ *
+ * 横向：与同一屏的底部控件 `ReferenceLandscapeBottomControls` 全屏档完全一致（左右各 30vp），
+ * 顶栏圆形按钮的边缘因此和进度条两端、播放键/画质文字对齐；此前是 left 4 / right 22，
+ * 返回按钮几乎贴到屏幕左缘，整行比底栏"宽"出一截。
+ *
+ * 纵向：顶栏还要让开应用自绘的状态条（`topBarStatusInfo`，y:3、高约 20vp）。
+ * 原来按钮在 y 13~53、状态条 3~23，直接叠在点赞/不喜欢上沿（电池图标压住圆形按钮）；
+ * 现在按钮下移到 31~71，与状态条留 8vp 间隙。
+ */
+const PLAYER_TOP_BAR_INSET_X: number = 18;
+const PLAYER_TOP_BAR_PAD_TOP: number = 20;
+const PLAYER_TOP_BAR_ROW_H: number = 62;   // 内容区 42vp = 40 按钮 + 上下各 1
+const PLAYER_TOP_BAR_BAND_H: number = 70;  // 容器比行高多 8（沿用改动前 64/54 的缓冲关系）
+
+class SkipMarkInterval {
+  start: number;
+  end: number;
+  color: string;
+
+  constructor(start: number, end: number, color: string) {
+    this.start = start;
+    this.end = end;
+    this.color = color;
+  }
+}
+
+@Component
+export struct VideoControls {
+  @StorageLink('isDarkMode') private bottomMenuDark: boolean = true;
+  @Prop bottomQualities: PortraitQuality[] = [];
+  @Prop bottomQuality: number = 0;
+  @Prop bottomSubtitleTracks: string[] = [];
+  @Prop bottomSubtitleIndex: number = -1;
+  @Prop bottomSubtitleLarge: boolean = false;
+  @Prop bottomSubtitleLoading: boolean = false;
+  @Prop bottomSubtitleFailed: boolean = false;
+  @State private bottomMenuKind: string = '';
+  onBottomMenuVisible: (visible: boolean) => void = () => {};
+  onBottomQuality: (qn: number) => void = () => {};
+  onBottomRate: (rate: number) => void = () => {};
+  onBottomSubtitlePrepare: () => void = () => {};
+  onBottomSubtitle: (index: number) => void = () => {};
+  onBottomSubtitleLarge: (large: boolean) => void = () => {};
+
+  private openBottomMenu(kind: string): void {
+    this.bottomMenuKind = kind;
+    this.onBottomMenuVisible(true);
+    if (kind === 'subtitle') this.onBottomSubtitlePrepare();
+  }
+
+  private closeBottomMenu(): void {
+    this.bottomMenuKind = '';
+    this.onBottomMenuVisible(false);
+  }
+
+  private bottomMenuOptions(): MenuOptions {
+    const options = playbackMenuOptions(this.bottomMenuDark, () => this.closeBottomMenu());
+    options.placement = Placement.TopRight;
+    return options;
+  }
+
+  @Builder
+  private BottomPlaybackOptions(kind: string) {
+    PlayerBottomPlaybackMenu({
+      kind: kind,
+      dark: this.bottomMenuDark,
+      hdrUiRatio: this.hdrUiRatio,
+      playbackRate: this.playbackRate,
+      qualities: this.bottomQualities,
+      quality: this.bottomQuality,
+      isSubtitleEnabled: this.isSubtitleEnabled,
+      subtitleTracks: this.bottomSubtitleTracks,
+      subtitleIndex: this.bottomSubtitleIndex,
+      subtitleLarge: this.bottomSubtitleLarge,
+      subtitleLoading: this.bottomSubtitleLoading,
+      subtitleFailed: this.bottomSubtitleFailed,
+      onClose: () => this.closeBottomMenu(),
+      onRate: (rate: number) => this.onBottomRate(rate),
+      onQuality: (quality: number) => this.onBottomQuality(quality),
+      onSubtitle: (index: number) => this.onBottomSubtitle(index),
+      onSubtitlePrepare: () => this.onBottomSubtitlePrepare(),
+      onSubtitleLarge: (large: boolean) => this.onBottomSubtitleLarge(large)
+    })
+  }
+
+  @Prop hdrUiRatio: number = 1;
+  @StorageProp('referenceLayout') referenceLayout: boolean = true;
+  // 竖屏半屏、横屏半屏使用相同控件与事件处理。
+  @Prop @Watch('refreshStatusSampling') referenceHalfScreen: boolean = false;
+  @Prop @Watch('refreshStatusSampling') referenceLandscapeHalfScreen: boolean = false;
+  @Prop @Watch('refreshStatusSampling') referenceLandscapeFullscreen: boolean = false;
+  @Prop @Watch('refreshStatusSampling') hidePlaybackControls: boolean = false;
+  @Prop @Watch('refreshStatusSampling') statusStripAllowed: boolean = true;
+  @Prop isCompleted: boolean = false;
+  @Prop bufferedUntil: number = 0;
+  // 空降助手：进度条上的分类标记（`start,end,#color;...`）。
+  // 用字符串传值：@Prop 对「类数组」的替换在部分 API 版本不会触发 @Watch。
+  @Link skipMarksJson: string;
+  onReplay: () => void = () => {};
+  @StorageLink('statusBarHeight') statusBarHeight: number = 0;
+  @StorageLink('navIndicatorHeight') navIndicatorHeight: number = 0;
+  // 播放状态
+  @Link isPlaying: boolean;
+  @Link currentTime: number;
+  @Link duration: number;
+  @Link @Watch('refreshStatusSampling') isControlsVisible: boolean;
+  @Link isLocked: boolean;
+  @Link @Watch('refreshStatusSampling') isFullscreen: boolean;
+  @State seekTrackVisible: boolean = false; // 非全屏拖动/点击调节时显示未播放轨道，松手后隐藏
+  // ⭐ 全屏控制栏镜像：按钮组左右整体对调（标准↔镜像）；与播放页双向绑定，弹窗跟随镜像
+  @Link isMirrorControls: boolean;
+  @Link isMuted: boolean;
+  @Link playbackRate: number;
+  @Link @Watch('syncHintPopups') showGestureHint: boolean;
+  @Link @Watch('syncHintPopups') gestureHintMainText: string;
+  // ⭐ 音量/亮度竖条的实时数值（0~1，跟手）：直接由 `PlayerLevelBar` 读取绘制。
+  //   ⛔ 2026-11-02 起不再挂 @Watch 做跨档脉冲（图标跳动已按用户要求移除）。
+  @Link gestureHintProgress: number;
+  // ⭐ 本次进度调节的**起点秒数**（拖动进度条 = 按下时的位置；视频区手势 = 手指落下的位置）。
+  //   提示胶囊右侧据此显示相对位移：+10S（绿）/ -10S（红）/ 0S（弱化白）；-1 = 无效不显示
+  @Link gestureHintBase: number;
+  @Link @Watch('syncHintPopups') gestureHintType: string;
+  // ⭐ 手指是否仍按在屏幕上（音量/亮度手势进行中）—— 竖条只在这段时间点亮高光与粒子，
+  //   松手后由 800ms 的提示残留期展示"高光熄灭、粒子淡出、图标回白"。
+  @Link gestureHintActive: boolean;
+  @Prop gestureHintMotion: AdjustmentMotion | undefined = undefined;
+  @Prop outputUsesHeadphones: boolean = false;
+  @Prop outputHeadphoneIcon: string = 'headphones_fill';
+  // ⭐ 沉浸光感胶囊走 bindPopup 通道（CustomPopupOptions.systemMaterial，API 26.0.0 起）。
+  //   popup 是"状态驱动显隐"，锚点组件必须常驻（不能 if 挂载），所以把
+  //   showGestureHint + gestureHintType 拆成派生 @State（@Watch 同步，见 syncHintPopups）
+  //   ⭐ 2026-09-24（方案 C）：seek 胶囊与音量/亮度**竖条**拆成独立锚点——竖条要贴边，
+  //   位置写死在各自锚点上，不依赖 bindPopup options 重建。若共用一个状态，
+  //   连续手势（音量→亮度，间隔 < 800ms、gh 一直为 true）时 @State 赋值不变 ⇒ build 不重跑
+  //   ⇒ 位置会留在旧的一侧，竖条就跑到手指底下去了。
+  @State pillPopupVisible: boolean = false;   // seek 胶囊（锚点居中 x 50% / y 30%）
+  @State holdPopupVisible: boolean = false;   // 长按加速胶囊（锚点 y 10%）
+  // ⭐ 播放器区域实测宽度（vp）——音量/亮度竖条的**右侧**锚点必须用数值 x 才精确（见 edgeAnchorX）。
+  //   由根 Stack 的 onAreaChange 实测（首次布局后即有值），旋转/尺寸变化会自动跟随重估。
+  @State vcW: number = 0;
+  /** 半屏/横屏进度条外层 Stack 实测宽（vp）；用于把空降色条贴合 Slider 轨道。 */
+  @State private seekBarStackW_: number = 0;
+  /** 播放器区域实测高度（vp）—— seek 锚点要用数值 y（30% 处再按生长量上移），见 seekAnchorY() */
+  @State vcH: number = 0;
+  // ⭐ 提示胶囊渲染通道开关（一次性能力探测，无副作用）：
+  //   true  = 沉浸光感 bindPopup 通道（CustomPopupOptions.systemMaterial，API 26.0.0 弹层作用域）；
+  //   false = 老设备走原来的内联条件渲染（ImmersiveLightWrapper 降级）。
+  //   ⚠️ 2026-09-23 真机实证：HarmonyOS 6.1 老系统上 bindPopup 挂 26.0.0 新增字段
+  //   （systemMaterial/colorMode）会导致 VideoControls 整棵子树渲染失败（控制栏+提示全消失），
+  //   老设备绝不能走弹层通道。
+  private hintUsePopup: boolean = MaterialUtil.available();
+  /** 提示上一次的显示状态：`syncHintPopups` 用它识别"隐藏 → 显示"这一刻（缩略图生长系数的初值只在那一刻定） */
+  private lastHintShown: boolean = false;
+  /**
+   * ⭐ 提示卡片在"隐藏 → 显示"那一刻**冻结**的两个量（2026-09-24 二次修正）：
+   *   · `hintShownH`：显示瞬间的**结构高度**（只看结构 = 缩略图槽? + 条 + 内边距，**不含卷帘系数**）；
+   *   · `hintOffsetY`：本次显示的 popup 垂直偏移 = **−hintShownH / 2**。
+   *
+   * 为什么要冻结：popup 顶边在显示瞬间锁定（= 锚点底边 + offset.y），offset 若随高度重算，
+   * 面板会在生长动画中途整体跳一下。
+   *
+   * ★★ 更要紧的是**不能把 hintGrow 算进去**（这是"卷帘方向时对时错"的根因）：
+   *   早先锚点补偿用的是**含卷帘系数的当前高度**（`edgePillCurH()` 等），于是 220ms 里锚点
+   *   一路往上顶（竖条 0 → 61.6vp），面板被迫"上下同时展开"；而 popup 是否**逐帧跟随**
+   *   移动中的锚点并不可靠（系统在显示瞬间锁位，之后跟随与否取决于实现/时序）⇒ 同一个手势
+   *   时而是"自上而下"，时而是"上下对开"甚至像"从下往上"，非全屏时播放区小、位移占比大，更明显。
+   *   ⇒ 现在把两件事彻底分开：
+   *     · **卷帘（hintGrow）**：锚点与 offset 全程恒定 ⇒ 面板顶边不动 ⇒ **永远自上而下**；
+   *     · **缩略图异步到达（结构变化）**：才允许用 `hintRise()` 把锚点上顶半个增量（保持中心不动）。
+   */
+  @State hintOffsetY: number = -28;
+  @State hintShownH: number = 0;
+  /** 本次显示是否已启动卷帘（onAppear 与兜底定时器都可能触发 ⇒ 幂等去重） */
+  private hintGrowStarted: boolean = false;
+  /** 卷帘兜底启动定时器（popup 内容挂载比预期晚时用；-1 = 无） */
+  private hintGrowTimer: number = -1;
+  /** 上一次的提示类型：类型中途切换（音量↔seek）时要重冻结几何并重放卷帘 */
+  private lastHintType: string = '';
+  /** 卷帘"世代"：每显示一次 +1 —— 上一轮动画迟到的 onFinish 直接丢弃，别影响这一轮 */
+  private hintCurtainGen: number = 0;
+  /** 填充条卷帘是否已播完（缩略图必须等它 ⇒ 用户要求"填充先完成动画、缩略图再弹簧卷帘"） */
+  private hintCurtainDone: boolean = false;
+  /** 卷帘结束的兜底定时器：万一段动画的 onFinish 没回调，也要把缩略图放出来（-1 = 无） */
+  private hintRevealTimer: number = -1;
+
+  // ⭐ 长按加速的"涟漪"描边（2026-09-24 用户选定"B 弹入 + E 涟漪"）：
+  //   画在**弹层之外**（弹层会把超出内容框的部分裁掉，描边必须能扩散到胶囊之外），
+  //   位置与胶囊中心重合，每次长按只播一次。
+  @State rippleS: number = 0.9;   // 描边缩放
+  @State rippleO: number = 0;     // 描边不透明度
+  private rippleTimer: number = -1;
+  /** 上一次长按胶囊是否显示：用来识别"隐藏 → 显示"，触发一次涟漪 */
+  private lastHoldShown: boolean = false;
+  /**
+   * ⭐ 长按胶囊的"原地弹入"系数（0.62 → 1）：同时驱动**外壳布局尺寸**（玻璃跟着弹）
+   * 与**内容 `scale` 属性**（图标跟着弹），并由 `holdAnchorY()` 做垂直补偿。
+   * ⛔ 不要退回 `TransitionEffect.scale`：它的缩放参照系不是胶囊自己（方向会随布局变，见 startHoldPop 注释）。
+   */
+  @State holdPop: number = 0.62;
+  private holdPopStarted: boolean = false;
+  private holdPopTimer: number = -1;
+
+  // ⭐ 音量/亮度竖条的"边缘滑入 + 回弹"（2026-09-24 用户选定方案 A）。
+  //   ⛔ **必须由弹层 transition 驱动（`edgePillTransition()`），不能用内容层 `.translate()`**：
+  //   玻璃是弹层材质、内容是我们自己画的 ⇒ 内容自己滑、玻璃只淡入 = **两条时间轴**
+  //   （弹层创建早于内容挂载），用户原话"内外的动画好像不一致…沉浸光感不是滑进来的，是直接出现的"。
+  //   transition 作用于整个弹层节点 ⇒ 材质与内容严格同步。起点/方向见 `edgeSlideDist()` / `edgeSlideDir()`。
+
+  // ⛔ 2026-11-02 用户要求删掉音量/亮度竖条的**档位振动脉冲**（图标 1→1.3→1）与**外围涟漪环**：
+  //   竖条的反馈只保留"液面 + 粒子 + 边界亮光"本身，跨 10% 的反馈只留触觉（播放页 fireHaptic）。
+  //   相关的 iconPulse / rippleEdge* / lastIconTick / pulseUntil / pulseTimer 状态与
+  //   playTickPulse / playEdgeRipple / resetTickPulse / edgePillRippleRing 一并移除，别再加回来。
+  // ⭐ 进度调节缩略图（拖动/滑动目标位置的画面）。
+  //   与上面那组提示同源：由播放页在 sGH() 时同步更新，并在提示 800ms 超时隐藏时一并隐藏。
+  //   ⚠️ 播放页每次变化都整体替换 SeekThumb 实例（@Link 对类对象改字段不触发刷新）
+  @Link @Watch('onThumbChange') thumb: SeekThumb;
+  // ⭐ 缩略图"长出来"的生长系数（0 → 1，2026-09-24）：
+  //   缩略图是**异步到达**的（手势开始时还没解码完 ⇒ 先显示无缩略图版），之前直接从
+  //   56vp 的小卡切成 172vp 的大卡 = 硬跳。现在图片高度/透明度/上间距都由它驱动，
+  //   pm 到达时用 animateTo 把它从 0 推到 1 ⇒ 画面"卷帘式"展开。
+  //   · 拖动开始前就已有图（缓存命中）⇒ `syncHintPopups` 直接置 1，不播动画；
+  //   · 拖动过程中到达 ⇒ `onThumbChange()` 里 animateTo 0→1。
+  @State seekThumbGrow: number = 0;
+  /**
+   * ⭐ 三种提示的**整卡卷帘生长系数**（2026-09-24 用户要求："seek 填充条 / 长按胶囊 / 音量亮度竖条
+   * 都要弹簧卷帘"）。
+   *
+   * 做法 = **内容保持满尺寸、外层容器高度从起点长到目标、`clip(true)` 裁切** ⇒ 内容自上而下露出，
+   * 即"卷帘"（不是 scale 缩放：缩放会把图标/文字一起拉伸，用户已识别出差别）。
+   * 起点取 `growStart()` 而**不是 0**：高度为 0 的弹层面板可能被系统忽略/塌陷，
+   * 留 12% 既保证面板始终有尺寸、观感上仍是"从一条细线拉开"。
+   * 曲线与 seek 缩略图同源：220ms `springMotion(0.36, 0.9)`。
+   *
+   * ⚠️ 面板尺寸随内容生长而变化（popup 会重测）—— 这是"真卷帘"必须付的代价（scale 方案面板不动）。
+   * ⚠️ **竖条已不用这个系数**：滑入是**弹层自身的入场过渡**（`edgePillTransition()`），
+   *   面板尺寸恒定、内容也不需要位移 ⇒ 连"尺寸变化重排"这类未实证的行为都不用赌。
+   *   竖条显示时本系数直接置 1（见 syncHintPopups）。
+   * ⚠️ 方向和稳定性靠**锚点/offset 在卷帘期间恒定**保证（见 `hintOffsetY` 的注释）：
+   *   面板顶边不动 ⇒ 只会"自上而下"拉开，不会出现时对时错的对开/上翻。
+   * ⚠️ 启动时机：卷帘必须在**面板已挂载**之后才开始（否则面板一创建就已经是终态 = 看起来没动画）。
+   *   触发走两条路（`startHintGrow()` 幂等）：面板内容的 `onAppear` + 32ms 兜底定时器。
+   */
+  @State hintGrow: number = 0.12;
+  @Link showBottomHint: boolean;
+  @Link bottomHintImage: ResourceStr | undefined;
+  @Link bottomHintText: string;
+  @Link showUnlockButton: boolean;
+  
+  // ⭐ 弹幕开关状态
+  @Link isDanmakuEnabled: boolean;
+
+  // ⭐ 直播模式
+  @Prop @Watch('refreshStatusSampling') liveMode: boolean = false;
+  @Prop liveTitle: string = '';
+  @Prop liveOnline: number = 0;
+  @Prop liveUname: string = '';
+
+  // ⭐ 视频名称（点播：显示在进度条上方）
+  @Prop videoTitle: string = '';
+
+  // 额外属性
+  blurAmount: number = 0; // 拖拽时的模糊量
+  onBackPress: () => void = () => {};
+  // ⭐ 由**提示弹层**转交过来的返回（2026-09-24 真机实证）：
+  //   四个提示（seek / 音量 / 亮度 / 长按加速）走的是 bindPopup 弹层，而弹层默认挂在
+  //   **应用窗口根节点层** ⇒ 它属于 OverlayManager 的返回键路由，会把返回键 / 系统侧滑返回
+  //   **吃掉**（hilog：`Overlay consumed backpressed event`），页面 `onBackPress()` 根本没跑。
+  //   ⇒ 把弹层的 `onWillDismiss` 设成**函数形式**，官方文档保证侧滑/返回键/路由跳转/Esc 都会
+  //     以 `reason === DismissReason.PRESS_BACK` 回调进来；我们在这个回调里把返回语义
+  //     转交给页面（见四个 bindPopup 的 onWillDismiss）。
+  onOverlayBack: () => void = () => {};
+  togglePlayPause: () => void = () => {};
+  seekTo: (time: number) => void = (_time: number) => {};
+  // ⭐ 进度条交互状态回调（Slider 的 Down / Up / Cancel 触发）：
+  //   播放页据此在拖动期间冻结 ct（阻止 timeUpdate 回写）+ 抑制控制栏自动隐藏，并在松手时统一提交一次
+  onSeekBarInteract: (active: boolean, time: number) => void = (_active: boolean, _time: number) => {};
+  formatTime: (seconds: number) => string = (_s: number) => '00:00';
+  setPlaybackRate: (rate: number) => void = (_rate: number) => {};
+  toggleLock: () => void = () => {};
+  toggleMute: () => void = () => {};
+  // ⭐ 镜像切换回调（播放页：取消控制栏延迟隐藏 + 持久化状态）
+  onMirrorToggle: () => void = () => {};
+  // ⭐ 下一集：是否有下一集（多P/番剧分集）+ 切下一集回调
+  //   ⚠️ 必须是 @Prop（普通成员不行）：本组件挂在播放页的"常驻播放器层"
+  //   （`buildPlayerOverlay`，跨布局分支常驻、只改几何不改挂载），页面创建时就实例化了，
+  //   那一刻 vd 还是 null、currentPageIndex 还是 0；普通成员只在构造时赋值一次、之后**永不更新**，
+  //   于是"下一集/上一集"按钮在真机上永远不出现。同文件能正常显示的都是 @Prop/@Link
+  //   （videoTitle / videoOwnerName / hasMultipleEpisodes / isFullscreen），可作反例对照。
+  @Prop hasNextEpisode: boolean = false;
+  toggleNextEpisode: () => void = () => {};
+  // ⭐ 上一集：是否有上一集 + 切上一集回调（图标为下一集水平翻转）
+  @Prop hasPreviousEpisode: boolean = false;
+  togglePreviousEpisode: () => void = () => {};
+  toggleFullscreen: () => void = () => {};
+  showColorStyleOptions: () => void = () => {};
+  showScaleOptions: () => void = () => {};
+  showQualityOptions: () => void = () => {};
+  // ⭐ 更多菜单回调（缓存等后续功能）
+  onMorePress: () => void = () => {};
+  // ⭐ 弹幕开关回调
+  toggleDanmaku: () => void = () => {};
+  onDanmakuSettingsPress: () => void = () => {};
+  // ⭐ 发弹幕输入回调
+  onDanmakuPress: () => void = () => {};
+  onSubtitlePress: () => void = () => {};
+  onSharePress: () => void = () => {};
+  onScreenshotPress: () => void = () => {};
+  onLikePress: () => void = () => {};
+  onDislikePress: () => void = () => {};
+  onCoinPress: () => void = () => {};
+  @Prop isLiked: boolean = false;
+  @Prop isDisliked: boolean = false;
+  @Prop isCoined: boolean = false;
+  @Prop isSubtitleEnabled: boolean = false;
+  @Prop likeCountLabel: string = '';
+  // ⭐ 选集回调
+  onEpisodePress: () => void = () => {};
+  // ⭐ 全屏评论浮层回调
+  onCommentPress: () => void = () => {};
+  // ⭐ 是否有多集
+  @Prop hasMultipleEpisodes: boolean = false;
+
+  // ⭐ 后台播放
+  @Link isBackgroundPlayback: boolean;
+  toggleBackgroundPlayback: () => void = () => {};
+
+  // 触控事件转发（让 LivePlayerPage 接收手势）
+  onPlayerTouch: (e: TouchEvent) => void = (_e: TouchEvent) => {};
+
+  // ⭐ 当前清晰度文字（画质按钮显示）
+  @Prop qualityLabel: string = '';
+
+  // ⭐ 全屏左上角 UP主头像（为空时回退为返回箭头）
+  @Prop videoOwnerFace: string = '';
+  // ⭐ 全屏左上角 UP主名字（显示在头像右侧）
+  @Prop videoOwnerName: string = '';
+
+  // ⭐ 关注按钮（头像名字胶囊外）：已关注显示主题色、未关注白色
+  @Prop isFollowed: boolean = false;
+  @Prop followColor: string = '#FB7299';
+  toggleFollow: () => void = () => {};
+
+  // ⭐ 顶部中间状态（网速·时间·电量，仅点播全屏）
+  @State private status: PlayerStatusSampler = new PlayerStatusSampler();
+  private statusOwnerAttached: boolean = false;
+  // ⭐ 挂载首帧禁用入场 transition：进出全屏时控制栏全新挂载，重放滑入动画会与全屏动画叠加产生闪烁
+  @State controlsMounted: boolean = false;
+  private statusStripLayout(): string {
+    if (this.referenceLandscapeFullscreen) return 'center';
+    return '';
+  }
+
+  private refreshStatusSampling(): void {
+    if (this.statusOwnerAttached && this.statusStripAllowed && this.isControlsVisible &&
+      !this.hidePlaybackControls && this.statusStripLayout() !== '') {
+      this.status.start();
+    } else {
+      this.status.stop();
+    }
+  }
+
+  /**
+   * 进度调节缩略图的显示高度（vp）。
+   * 全屏横屏给大一点、其余给小一点（与参考实现 PiliPlus 的 108 / 81 同一档），
+   * 宽度由 thumb.aspect 推算 —— 接口给的是每格像素尺寸（通常 160×90）。
+   */
+  private seekThumbH(): number {
+    return this.isFullscreen ? 108 : 81;
+  }
+
+  /**
+   * ⭐ 缩略图"卷帘式长出"的驱动（2026-09-24）。
+   * · 提示还没显示（拖动开始前预热到位）⇒ 瞬时置 1，避免"一出现就先长一遍"；
+   * · 提示显示期间到达 ⇒ animateTo 从 0 推到 1（220ms 弹性），画面自上而下展开；
+   * · ⭐ 但**要等填充条的卷帘播完**（`hintCurtainDone`）才播 —— 用户要求"填充先完成动画、
+   *   缩略图再弹簧卷帘"，否则两个动画重叠、看起来是一坨；
+   * · 缩略图被清掉 ⇒ 归 0（实际很少单独发生：它与提示同生共死，通常整体淡出）。
+   */
+  private onThumbChange(): void {
+    const has: boolean = this.thumb.pm !== undefined;
+    if (!this.showGestureHint) {
+      this.seekThumbGrow = has ? 1 : 0;
+      return;
+    }
+    if (has) {
+      // 填充条卷帘还没播完 ⇒ 先不显示缩略图，等 onFinish 的 revealSeekThumb() 再播
+      if (!this.hintCurtainDone) return;
+      this.revealSeekThumb();
+    } else {
+      this.seekThumbGrow = 0;
+    }
+  }
+
+  /** 整卡卷帘的**起点比例**：不取 0（0 高面板可能被系统忽略），留一点保证面板始终有尺寸 */
+  private growStart(): number {
+    return 0.12;
+  }
+
+  /**
+   * ⭐ 启动本次显示的卷帘（**幂等**：`onAppear` 与兜底定时器谁先到谁触发）。
+   *
+   * 为什么需要幂等双通道：卷帘本质是"面板高度从起点长到目标"，而面板是**异步创建**的。
+   *   · 内容还没挂载就 animateTo ⇒ 面板一创建读到的就是终值 ⇒ 视觉上**没有动画**（"不是稳定触发"）；
+   *   · 内容挂载了但没触发 ⇒ 同上。
+   * 所以：三个外壳都挂 `.onAppear(() => this.startHintGrow())`（挂载即刻开跑，最准），
+   * 再由 `startHintGrowSoon()` 的定时器兜底（内容被复用、onAppear 不再触发的场景）。
+   *
+   * ⚠️ 卷帘期间锚点与 offset 都不变（见 `hintOffsetY`）⇒ 即使某次没跑成动画，
+   *   也只是"直接到位"，不会出现方向错乱或位置偏移。
+   */
+  private startHintGrow(): void {
+    if (this.hintGrowStarted) return;
+    if (!this.showGestureHint || !this.gestureHintMainText) return;
+    // ⭐ 竖条不走卷帘（已改为横向"边缘滑入"，见 startEdgeSlide）：它的 hintGrow 在
+    //   syncHintPopups 里直接置满 ⇒ 高度恒定 140，滑入才有完整的可视窗口。
+    //   这里若不拦，会把 1 再"动画"到 1（无效果，但会占掉 started 标记，语义混乱）。
+    if (this.isEdgePill()) return;
+    if (this.hintGrowTimer >= 0) {
+      clearTimeout(this.hintGrowTimer);
+      this.hintGrowTimer = -1;
+    }
+    this.hintGrowStarted = true;
+    const gen: number = this.hintCurtainGen;
+    animateTo({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 },
+      duration: 220,
+      curve: curves.springMotion(0.36, 0.9),
+      // ⭐ 填充条的卷帘**播完之后**才让缩略图弹簧卷帘进来（用户 2026-09-24 要求
+      //   "先不显示缩略图动画，填充先完成动画、缩略图再弹簧卷帘"）⇒ 两段首尾相接、不重叠。
+      onFinish: () => {
+        if (gen !== this.hintCurtainGen) return;   // 上一轮的迟到回调，丢弃
+        this.hintCurtainDone = true;
+        this.revealSeekThumb();
+      }
+    }, () => {
+      this.hintGrow = 1;
+    });
+  }
+
+  /** 兜底启动：面板挂载晚于预期时也能把卷帘跑起来（32ms ≈ 2 帧，正常情况 onAppear 已抢先） */
+  private startHintGrowSoon(): void {
+    if (this.hintGrowTimer >= 0) clearTimeout(this.hintGrowTimer);
+    this.hintGrowTimer = setTimeout(() => {
+      this.hintGrowTimer = -1;
+      this.startHintGrow();
+    }, 32);
+  }
+
+  /** 提示隐藏：撤销兜底定时器与"已启动"标记（**不重置 `hintGrow`**，收缩由 `startHintCollapse()` 负责） */
+  private cancelHintGrow(): void {
+    if (this.hintGrowTimer >= 0) {
+      clearTimeout(this.hintGrowTimer);
+      this.hintGrowTimer = -1;
+    }
+    if (this.hintRevealTimer >= 0) {
+      clearTimeout(this.hintRevealTimer);
+      this.hintRevealTimer = -1;
+    }
+    this.hintGrowStarted = false;
+    this.hintCurtainDone = false;
+  }
+
+  /**
+   * ⭐ 提示隐藏时的**退场卷帘**（2026-09-24 二次修正）。
+   *
+   * 为什么必须有它：用户反馈"seek 填充条 / 长按加速胶囊 / 音量亮度竖条**都是只有显示动画、
+   * 没有消失动画**"。根因是出场只写了弹层那一层（`hintTransition()` 的 110ms 纯淡出），
+   * 而**入场最抢眼的那个动作在内容侧**（`hintGrow` 卷帘 / `holdPop` 弹入），出场时这一半压根没写
+   * ⇒ 卡片是"长出来的"，却是"原地淡没的"。
+   * ⇒ 修法 = 入场动作的**逆动作**，与弹层淡出**同时启动**：
+   *      · seek 卡：高度从满高卷帘回到 `growStart()`（0.12），缩略图槽同时收回 0；
+   *      · 长按胶囊：外壳高度 + 内容 scale 一起缩回 `holdPopStart()`（0.62，见 syncHintPopups）；
+   *      · 竖条：**不做卷帘**（高度恒 140），退场是"原路滑回边缘"，由 `edgePillTransition()` 负责。
+   *
+   * ⚠️ 时长 **180ms 必须 ≤ 弹层出场 200ms**（`hintTransition()`）：弹层先销毁的话收缩会被截断，
+   *   结果又变成"没看到动画"。改一个必须改另一个。
+   * ⚠️ 上一版的注释写着"隐藏时**不重置** hintGrow，否则淡出期间卡片会先塌一下"——
+   *   那句在"没有退场动画"的前提下是对的（瞬塌 + 淡出 = 抖一下）；现在改成 **animateTo 平滑收缩**，
+   *   与淡出同一条时间轴，读起来是"卷帘收起"，不是"塌"。
+   */
+  private startHintCollapse(): void {
+    // 竖条不走卷帘（高度恒定）⇒ 退场交给弹层过渡，这里什么都不做
+    if (this.isEdgePill()) return;
+    // 长按胶囊的缩回在 syncHintPopups 的 hold 分支里（它走的是 holdPop，不是 hintGrow）
+    if (this.gestureHintType === '') return;
+    animateTo({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 180, curve: Curve.EaseIn }, () => {
+      // seek：整卡卷帘收回起点 + 缩略图槽一并收回（入场是"先填充条卷帘、再缩略图卷帘"，
+      // 出场合成一段收回即可 —— 反正是同一块高度在缩）
+      this.hintGrow = this.growStart();
+      this.seekThumbGrow = 0;
+    });
+  }
+
+  /**
+   * 卷帘结束的**兜底**：正常由 `startHintGrow()` 的 `onFinish` 收尾（时序最准），
+   * 这里只防"动画被抢占/组件重建导致 onFinish 不回调"⇒ 缩略图永远出不来。
+   * 260ms ≈ 卷帘 220ms + 启动余量。
+   */
+  private scheduleRevealFallback(): void {
+    if (this.hintRevealTimer >= 0) clearTimeout(this.hintRevealTimer);
+    this.hintRevealTimer = setTimeout(() => {
+      this.hintRevealTimer = -1;
+      this.hintCurtainDone = true;
+      this.revealSeekThumb();
+    }, 260);
+  }
+
+  /**
+   * ⭐ 缩略图的**弹簧卷帘**（只在填充条卷帘播完之后调用，见 `startHintGrow` 的 onFinish）。
+   * 幂等：已经在 1、不是 seek、没有位图、提示已隐藏 —— 都不播。
+   */
+  private revealSeekThumb(): void {
+    if (this.gestureHintType !== 'seek') return;
+    if (!this.showGestureHint || !this.gestureHintMainText) return;
+    if (this.thumb.pm === undefined || this.seekThumbGrow >= 1) return;
+    animateTo({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 220, curve: curves.springMotion(0.36, 0.9) }, () => {
+      this.seekThumbGrow = 1;
+    });
+  }
+
+  /** 缩略图当前高度（vp）：只由"缩略图到达系数"驱动（整卡卷帘由外层裁切负责） */
+  private thumbGrowH(): number {
+    return this.seekThumbH() * this.seekThumbGrow;
+  }
+
+  /** 缩略图下间距（vp）：跟着生长，避免"图还没出来就先撑开一段空档" */
+  private thumbGrowGap(): number {
+    return 8 * this.seekThumbGrow;
+  }
+
+  /**
+   * ⭐ 提示卡片的**结构高度**（vp）—— 只看结构，**不含卷帘系数**。
+   * seek = 缩略图槽（有图时=图高+间距）+ 填充条 + 上下内边距 16；
+   * 竖条 = 140；长按胶囊 = 36。
+   * 用途：`hintCardCurH()` 的增量来源（增量 = 本值 − 开场冻结的 `hintBaseH()`）。
+   */
+  private hintStructH(): number {
+    if (this.gestureHintType === 'seek') {
+      const slot: number = this.thumb.pm !== undefined ? this.seekThumbH() + 8 : 0;
+      return slot + this.seekBarH() + 16;
+    }
+    if (this.isEdgePill()) return this.edgePillH();
+    return this.holdPillH();
+  }
+
+  /**
+   * ⭐ 开场（显示瞬间）的**基准高度**（vp）—— **不含缩略图槽**。
+   *
+   * 为什么开场也要把缩略图槽排除：用户要求"**填充条先走完卷帘，缩略图再弹簧卷帘进来**"。
+   * 所以显示的瞬间卡片只有填充条那么高（seek = 56），缩略图槽的高度全部由
+   * `seekThumbGrow` 那一段增量长出来（56 → 172），两个动画首尾相接、不重叠。
+   * 竖条（140）与长按胶囊（36）没有缩略图 ⇒ 基准 = 结构高度，增量恒为 0。
+   */
+  private hintBaseH(): number {
+    if (this.gestureHintType === 'seek') return this.seekBarH() + 16;
+    if (this.isEdgePill()) return this.edgePillH();
+    return this.holdPillH();
+  }
+
+  /** 显示瞬间冻结的基准高度（0 = 还没显示过 ⇒ 回退到当前基准，避免首帧出现 NaN） */
+  private hintShownHeight(): number {
+    return this.hintShownH > 0 ? this.hintShownH : this.hintBaseH();
+  }
+
+  /**
+   * ⭐ 锚点补偿量（vp）：**只补偿"缩略图那段生长"**，**不补偿填充条的卷帘**。
+   *
+   * 填充条卷帘期间恒为 0 ⇒ 锚点不动 ⇒ 面板顶边不动 ⇒ 永远自上而下拉开（用户要求"弹簧卷帘"）。
+   * 缩略图弹簧进来时（结构高度 +Δ）才上顶 Δ×系数/2：面板顶边上移 Δ/2、底边下移 Δ/2，
+   * 中心不动 —— 与"一开始就有图"的终态完全重合（这是用户此前明确要求过的）。
+   */
+  private hintRise(): number {
+    const delta: number = Math.max(0, this.hintStructH() - this.hintShownHeight());
+    return delta * this.seekThumbGrow / 2;
+  }
+
+  /**
+   * ⭐ 卡片**当前**高度（vp）= 基准高 × 卷帘 + 结构增量 × 缩略图系数。
+   *
+   * 两段彼此独立、都单调，所以面板高度连续、不会在缩略图到达的瞬间跳变
+   * （早先是 `hintStructH() × hintGrow`，pm 一到位目标高度就从 56×g 跳到 145×g）。
+   */
+  private hintCardCurH(): number {
+    const shownH: number = this.hintShownHeight();
+    const delta: number = Math.max(0, this.hintStructH() - shownH);
+    return shownH * this.hintGrow + delta * this.seekThumbGrow;
+  }
+
+  /** 缩略图宽度（vp）：**恒定不变** —— 只让高度长出来（宽度也变会读成"整体放大"，不如卷帘自然） */
+  private thumbW(): number {
+    return this.seekThumbH() * this.thumb.aspect;
+  }
+
+  /**
+   * ⭐ seek 锚点的 y（vp）：屏幕 30% 处，**再按"显示之后长出来的那一半"上移**。
+   *
+   * 为什么需要它：popup 顶边在**显示瞬间**锁定（= 锚点底边 + offset.y，而 offset.y = −H₀/2，
+   * H₀ = 显示那一刻的卡片高）。缩略图稍后到达、卡片从 56 长到 172 时，是**向下**长的 ⇒
+   * 中心比"一开始就有缩略图"低 (H−H₀)/2 = 58vp。
+   * 把锚点上移 (H_now − H₀)/2 正好抵消 ⇒ 卡片全程围绕**同一个中心**长出来：
+   *   中心 = (A − rise) − H₀/2 + H/2 = A ✓
+   * ⚠️ 用 H_now − H₀ 而不是 H_now：一开始就有图时 H₀ = H ⇒ rise = 0，锚点不动（否则会重复补偿）。
+   * ⚠️ 依赖"锚点移动时弹层跟随"（工程内已知：键盘 RESIZE 时弹层会跟随锚点移动）；
+   *   若某设备不跟随，改锚点无效（无害），需退回"offset 按最终高度冻结"的方案。
+   */
+  private seekAnchorY(): Length {
+    if (this.vcH <= 0) return '30%';
+    return this.vcH * 0.30 - this.hintRise();
+  }
+
+  /**
+   * 提示胶囊里「进度条 / 时间行」的宽度（vp）：与缩略图等宽。
+   * ⚠️ 2026-09-24 方案 S1：时间行已经坐进"满铺填充条"，所以这个宽度同时是**填充条**的宽度；
+   *   无缩略图时从 96 放大到 **150**（原先那条只有 4vp 高、不承载文字，现在要装下时间行 + 位移）。
+   */
+  private hintContentW(): number {
+    return this.thumbW();
+  }
+
+  /** seek 填充条的整体高度（vp）—— 也是全圆半径的来源（高/2） */
+  private seekBarH(): number {
+    return 40;
+  }
+
+  /** 长按加速胶囊的高度（vp）：图标 22 + 上下内边距 7×2 */
+  private holdPillH(): number {
+    return 36;
+  }
+
+  /** 长按加速胶囊的宽度（vp）：图标 22 + 左右内边距 22×2（显式声明，涟漪描边才能与它精确重合） */
+  private holdPillW(): number {
+    return 66;
+  }
+
+  /** 长按"原地弹入"的起点比例（外壳尺寸与内容 scale 同步） */
+  private holdPopStart(): number {
+    return 0.62;
+  }
+
+  /**
+   * ⭐ 长按胶囊的**原地弹入**（`holdPop` 0.62 → 1，260ms 弹性）。
+   *
+   * ⛔ **不要用 `TransitionEffect.scale` 做这件事（2026-09-24 真机反馈的坑）**：
+   *   用户反馈"不是原地弹入，有时从下方弹入，有时从右下弹入"——方向随**布局**变化
+   *   （横屏非全屏：播放器只占窗口左侧 ⇒ "从右下"；全屏竖屏 ⇒ "从下方"），
+   *   说明**弹层 transition 的缩放参照系不是胶囊自己**，而是比胶囊大得多的盒子（弹层/组件/窗口）。
+   *   SDK 里 `ScaleOptions.centerX/centerY` 的 `'50%'` 明确是"**该效果所作用的那个节点**宽高的 50%"
+   *   ⇒ 参照系不是胶囊时，写死 50% 也落不到胶囊中心。
+   *
+   * ✅ 改用**两件我们自己能控的东西同步**：
+   *   ① **外壳尺寸** = 目标尺寸 × `holdPop`（布局尺寸 ⇒ 弹层材质/圆角跟着缩，玻璃真的在弹）；
+   *   ② **内容 `scale` 属性**（原点默认就是自身中心，与弹层参照系无关）⇒ 图标跟着弹；
+   *   ③ **垂直补偿**：`Placement.Bottom` 让弹层顶边被锚点锁住，高度缩小会让中心下移
+   *      ⇒ 锚点 y 加 `holdPillH()/2 × (1 − holdPop)`（见 `holdAnchorY()`）；
+   *      水平不用管 —— 弹层本身就以锚点为中心左右居中。
+   * 启动时机与卷帘同套路：内容 `onAppear` + 32ms 兜底定时器（面板异步创建，早跑=没动画），
+   *   `startHoldPop()` 幂等去重。
+   */
+  private startHoldPop(): void {
+    if (this.holdPopStarted) return;
+    if (!this.showGestureHint || this.gestureHintType !== '') return;
+    if (this.holdPopTimer >= 0) {
+      clearTimeout(this.holdPopTimer);
+      this.holdPopTimer = -1;
+    }
+    this.holdPopStarted = true;
+    animateTo({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 260, curve: curves.springMotion(0.35, 0.7) }, () => {
+      this.holdPop = 1;
+    });
+  }
+
+  /** 兜底启动：面板挂载晚于预期时也能把弹入跑起来（32ms ≈ 2 帧） */
+  private startHoldPopSoon(): void {
+    if (this.holdPopTimer >= 0) clearTimeout(this.holdPopTimer);
+    this.holdPopTimer = setTimeout(() => {
+      this.holdPopTimer = -1;
+      this.startHoldPop();
+    }, 32);
+  }
+
+  /** 长按结束：只清定时器与标记，**不动 `holdPop`**（缩回由 syncHintPopups 里的 animateTo 平滑播，见那处注释） */
+  private cancelHoldPop(): void {
+    if (this.holdPopTimer >= 0) {
+      clearTimeout(this.holdPopTimer);
+      this.holdPopTimer = -1;
+    }
+    this.holdPopStarted = false;
+  }
+
+  /**
+   * ⭐ 长按涟漪：从胶囊位置向外扩散一圈描边（每次长按只播一次，420ms `EaseOut`）。
+   * ⚠️ 起点(0.9, 0.5) 与终点(1.6, 0) 分**两帧**赋：同一帧内连赋两次 @State 会被合并成一次
+   *   ⇒ 没有动画过程（工程内既有结论），所以晚一帧再 animateTo。
+   */
+  private playHoldRipple(): void {
+    if (this.rippleTimer >= 0) {
+      clearTimeout(this.rippleTimer);
+      this.rippleTimer = -1;
+    }
+    this.rippleS = 0.9;
+    this.rippleO = 0.5;
+    this.rippleTimer = setTimeout(() => {
+      this.rippleTimer = -1;
+      animateTo({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 420, curve: Curve.EaseOut }, () => {
+        this.rippleS = 1.6;
+        this.rippleO = 0;
+      });
+    }, 0);
+  }
+
+  /** 长按结束：复位涟漪（此时不透明度已为 0，跳变不可见） */
+  private resetHoldRipple(): void {
+    if (this.rippleTimer >= 0) {
+      clearTimeout(this.rippleTimer);
+      this.rippleTimer = -1;
+    }
+    this.rippleS = 0.9;
+    this.rippleO = 0;
+  }
+
+  /**
+   * ⭐ 弹层相对锚点的**垂直落位**（vp）：`Placement.Bottom` 把面板顶边放在锚点下方这个距离处，
+   * 再叠加 `offset.y`；当 `offset.y = −半高` 时 ⇒ **面板中心 = 锚点 + 本值**。
+   * 真机实测（2026-09-24，横屏非全屏、胶囊 66×36）：偏移 ≈ **8vp**
+   *   （长按胶囊中心 46.7vp vs 锚点 39.2vp；seek 卡中心 111.0vp vs 锚点 101.8vp ⇒ 8~9vp）。
+   */
+  private hintPopPadV(): number {
+    return 8;
+  }
+
+  /**
+   * ⭐ 长按涟漪描边：**画在弹层之外**（弹层会裁掉超出内容框的部分）。
+   * 纯装饰（`hitTestBehavior(None)`），常驻挂载、靠 `rippleS/rippleO` 驱动。
+   *
+   * ⚠️ **定位必须写成"百分比 + 内层固定偏移"，不能写成 `vcH*ratio + 常量`**（2026-09-24 真机踩到）：
+   *   `vcH/vcW` 靠根 Stack 的 `onAreaChange` 实测，**在该布局下实测到它仍是 0** ⇒
+   *   `holdRippleAnchorY()` 走了 `'10%'` 的退化分支，而**百分比带不动那个 +8vp 常量** ⇒
+   *   涟漪中心落在锚点、比胶囊中心高 8vp（用户原话："涟漪位置不对，有点偏上了"）。
+   *   现在的两层写法在"vcH 有值 / 没值"两种情况下结果**完全一致**（10% 的父高 = vcH×0.10）：
+   *     外层：`.position({y:'10%'}) + translate(-50%,-50%)` ⇒ 盒中心落在锚点；
+   *     内层：`translate({y: dropY})` ⇒ 再落到胶囊中心（popup 通道 +8，内联通道 +0）。
+   * ⚠️ 这个 8 是**静置锚点**的下落量（不跟随 `holdPop`）—— 弹入期间锚点被补偿、面板中心始终不动，
+   *   所以涟漪中心也应当是恒定的那一个点。
+   */
+  @Builder
+  holdRippleRing(dropY: number) {
+    Stack() {
+      Stack()
+        .width(this.holdPillW())
+        .height(this.holdPillH())
+        .borderRadius(this.holdPillH() / 2)
+        .border({ width: 1, color: '#FFFFFF' })
+        .opacity(this.rippleO)
+        .scale({ x: this.rippleS, y: this.rippleS })
+        .translate({ x: 0, y: dropY })
+    }
+    .width(this.holdPillW())
+    .height(this.holdPillH())
+    .position({ x: '50%', y: '10%' })
+    .translate({ x: '-50%', y: '-50%' })
+    .hitTestBehavior(HitTestMode.None)
+  }
+
+  /**
+   * ⭐ seek 填充条里**填充**自身的圆角 = 内圈高的一半 ⇒ 填充是一根**完整胶囊**
+   * （填充是"内缩一圈的独立胶囊"，不是铺满整卡的色块；⚠️ 音量/亮度竖条 2026-10-31
+   *   起已改满宽填充、不再内缩，seek 条保持原样不动）。
+   * 内圈高 = 40 − 内缩 6×2 = 28 ⇒ 半径 14；进度很小、宽度不足时由框架收成圆头小胶囊。
+   */
+  private seekBarFillRadius(): number {
+    return (this.seekBarH() - this.edgeInset() * 2) / 2;
+  }
+
+  private skipMarkTokens(): string[] {
+    if (this.skipMarksJson.length === 0) return [];
+    return this.skipMarksJson.split(';').filter((item: string): boolean => item.length > 0);
+  }
+
+  private markStartRatio(token: string): number {
+    const startMs = Number(token.split(',')[0]);
+    return Number.isFinite(startMs) ? Math.max(0, Math.min(1, startMs / Math.max(1, this.duration * 1000))) : 0;
+  }
+
+  private markEndRatio(token: string): number {
+    const parts = token.split(',');
+    const endMs = Number(parts[1]);
+    if (!Number.isFinite(endMs)) return this.markStartRatio(token);
+    return Math.max(this.markStartRatio(token),
+      Math.min(1, endMs / Math.max(1, this.duration * 1000)));
+  }
+
+  private markColor(token: string): string {
+    return token.split(',')[2] ?? '#00D400';
+  }
+
+  /** 整条 3vp 覆盖层用渐变画多段分类色；透明段让视频与 Slider 轨道透出来。 */
+  private skipGradient(): LinearGradient {
+    const intervals: SkipMarkInterval[] = [];
+    for (const token of this.skipMarkTokens()) {
+      const start = this.markStartRatio(token);
+      let end = this.markEndRatio(token);
+      if (end - start < 0.004) end = Math.min(1, start + 0.004);
+      intervals.push(new SkipMarkInterval(start, end, this.markColor(token)));
+    }
+    intervals.sort((a: SkipMarkInterval, b: SkipMarkInterval): number => {
+      if (a.start !== b.start) return a.start - b.start;
+      return a.end - b.end;
+    });
+    const merged: SkipMarkInterval[] = [];
+    for (const item of intervals) {
+      const last = merged.length > 0 ? merged[merged.length - 1] : null;
+      if (last !== null && item.start <= last.end + 0.0005) {
+        // 重叠片段取最长区间，颜色跟随最长的那条（例如 0-110 赞助 + 0-114 片头 → 0-114 片头色）。
+        if (item.end - item.start > last.end - last.start) last.color = item.color;
+        last.end = Math.max(last.end, item.end);
+      } else {
+        merged.push(new SkipMarkInterval(item.start, item.end, item.color));
+      }
+    }
+    const stops: Array<[string, number]> = [['#00000000', 0]];
+    for (const item of merged) {
+      stops.push(['#00000000', item.start]);
+      stops.push([item.color, item.start]);
+      stops.push([item.color, item.end]);
+      stops.push(['#00000000', item.end]);
+    }
+    stops.push(['#00000000', 1]);
+    stops.sort((a: [string, number], b: [string, number]): number => a[1] - b[1]);
+    return { direction: GradientDirection.Right, colors: stops };
+  }
+
+  private skipTrackW_(): number {
+    const stackW = this.seekBarStackW_ > 0 ? this.seekBarStackW_ : Math.max(0, this.vcW - 162);
+    return Math.max(0, stackW - 21);
+  }
+
+  /** 横屏控制条：左右 padding 12/18 + 轨道内缩 14/7。 */
+  private skipTrackWLandscape_(): number {
+    return Math.max(0, this.vcW - (this.referenceLandscapeHalfScreen ? 45 : 57));
+  }
+
+  /**
+   * 提示胶囊圆角：seek 一律 **20**（有缩略图时是大卡 radius 20；无缩略图时整卡就是
+   * 40vp 高的填充条 ⇒ 全圆也是 20）。长按加速胶囊用 12。
+   * ⚠️ 2026-09-24 起音量/亮度是贴边竖条（`edgePillInner()`），圆角 = 半宽，不走这里。
+   */
+  private hintRadius(): number {
+    if (this.gestureHintType === 'seek') return 20;
+    return 12;
+  }
+
+  /**
+   * ⭐ 竖条锚点的 y（vp）= 屏幕 50% 处 − `hintRise()`。
+   * `hintRise()` 只反映**缩略图异步到达**（竖条没有缩略图 ⇒ 恒为 0 ⇒ 锚点完全恒定）。
+   * 卷帘期间锚点/offset 都不动 ⇒ 面板顶边固定 ⇒ 纯自上而下展开（详见 `hintOffsetY`）。
+   */
+  private edgeAnchorY(): Length {
+    if (this.vcH <= 0) return '50%';
+    return this.vcH * 0.50 - this.hintRise();
+  }
+
+  /**
+   * 长按胶囊锚点的 y（vp）：屏幕 10% 处，**再按"原地弹入"的缩量上移半个**。
+   * 为什么必须补偿：`Placement.Bottom` 把弹层**顶边**锁在锚点下方，胶囊从 0.62 长到 1 时
+   * 高度是**向下**长的 ⇒ 中心下移 `holdPillH()×(1−holdPop)/2`；把锚点同样上移，
+   * 中心 = `anchor + 8 + offset + h/2` 全程 = `vcH*0.10 + 8` 恒定 ⇒ 真的是"原地"弹。
+   * （`holdPop = 1` 时补偿为 0，与该方案之前的终态位置完全一致。）
+   */
+  private holdAnchorY(): Length {
+    if (this.vcH <= 0) return '10%';
+    return this.vcH * 0.10 + this.holdPillH() * (1 - this.holdPop) / 2 - this.hintRise();
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // ⭐ 音量/亮度提示 = 贴边竖条（2026-09-24 方案 C；
+  //   2026-10-31 换质感 = 系统控制中心同款：深色玻璃底 + 满宽纯白填充 +
+  //   上缘半圆帽（圆点滑块感），图标坐在填充起端随覆盖变深色，用户录屏选定）
+  //
+  // 形态：46×140 全圆竖条，填充满宽自底部生长；百分比数字在上（玻璃区）、
+  //       图标在下（填充起端），各自随白色填充的覆盖在白/深之间切换。
+  // 位置：竖条落在**手指的反侧** —— 调音量（手指在右半屏）→ 贴左；
+  //       调亮度（手指在左半屏）→ 贴右。同侧会被手掌/拇指挡住（用户要求）。
+  // 为什么要两个锚点而不是一个：见 pillPopupVisible 附近注释（连续手势时状态不变、
+  //       build 不重跑，靠 options 求值定位会留在旧的一侧）。
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * 把 `Length`（`string | number | Resource`）收成 vp 数值（拿不到时返回 0）。
+   *
+   * ⚠️ 为什么需要它：`Area.width/height` 的静态类型是 `Length`，写 `x as number` 只是**断言**、
+   *   不做转换 —— 运行时若是字符串，`x > 0` 静默为 false（`vcW/vcH` 一直是 0 的根因）。
+   *   先 `Number()`（number 与纯数字串），不成再 `parseFloat()`（`'360.00vp'` 这类带单位串）。
+   * 用途：根 Stack 实测播放器区域尺寸（见 onAreaChange）。
+   */
+  private lenToVp(v: Length): number {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+    if (typeof v === 'string') {
+      const f: number = parseFloat(v);
+      return Number.isFinite(f) ? f : 0;
+    }
+    return 0;   // Resource 等对象形态：拿不到数值，让调用侧保持旧值
+  }
+
+  /** 当前提示是否为贴边竖条（音量/亮度） */
+  private isEdgePill(): boolean {
+    return this.gestureHintType === 'volume' || this.gestureHintType === 'brightness';
+  }
+
+  /** 竖条宽度（vp） */
+  private edgePillW(): number {
+    return 64;
+  }
+
+  /** 竖条高度（vp） */
+  private edgePillH(): number {
+    return 144;
+  }
+
+  /** 竖条圆角 = 半宽 → 全圆（popup radius 传这个值） */
+  private edgePillRadius(): number {
+    return this.edgePillW() / 2;
+  }
+
+  /**
+   * seek 填充条相对胶囊外缘的内缩（vp）。
+   * ⚠️ 2026-10-31 起音量/亮度竖条的填充已改为**满宽**（控制中心同款，见 edgePillBody），
+   *   本值只剩 seek 填充条在用，别因竖条不用了就删。
+   */
+  private edgeInset(): number {
+    return 6;
+  }
+
+  /**
+   * 竖条外缘距播放器边（= 屏幕边）的距离（vp）。
+   * 用户三次下调贴边距离的轨迹：12 → 24 → **55**（"距离屏幕边缘太近了"）。
+   * ⚠️ 左右两侧都只靠这个值算（见 `edgeAnchorX()` / `edgeLegacyAnchorX()`），改一处两边同时生效。
+   * 语义 = **竖条外缘**到边的距离：左侧面板左缘、右侧面板右缘都等于它。
+   */
+  private edgeMargin(): number {
+    return 55;
+  }
+
+  /**
+   * ⭐ 音量/亮度竖条的**边缘滑入起点与方向**（2026-09-24 方案 A）。
+   *
+   * 位移由**弹层入场过渡** `edgePillTransition()` 播放（`TransitionEffect.translate`），
+   * 不走内容层 `.translate()` —— 后者只能动内容、动不了玻璃，会变成两条时间轴（见状态区注释）。
+   * ⚠️ 起点距离同时是**回弹的放大倍数**：起点越大，同样的过冲比例带来的回弹位移越大。
+   */
+  private edgeSlideDist(): number {
+    return this.edgePillW() + 10;
+  }
+
+  /** 滑入方向：音量（贴左）从左侧屏幕外滑入 = −1；亮度（贴右）从右侧屏幕外滑入 = +1 */
+  private edgeSlideDir(): number {
+    return this.gestureHintType === 'volume' ? -1 : 1;
+  }
+
+  /**
+   * ⭐ 竖条锚点的 x（vp）——**锚点中心 = 面板中心**，所以直接把它放到"面板中心该在的位置"。
+   *
+   * 为什么不继续用 `offset.x`（2026-09-24 真机 dump 实测）：
+   *   · 锚点用 `position({x:'100%'})` + `offset.x = -47.5vp` 时，面板右缘实际落在距窗口右边
+   *     **54.5vp**（而非 24vp）；左侧 `offset.x = +23vp` 也多了 5.7vp。**offset.x 靠近窗口边缘
+   *     会被系统再推一次，推多少与传入值不符**（长按胶囊 offset.x 恒为 0，面板中心与锚点中心
+   *     误差仅 0.5px ⇒ 默认"居中于锚点"本身是精确的，问题只在 offset.x）。
+   *   · 改成「锚点数值定位 + offset.x = 0」后位置可控，左右对称。
+   * ⚠️ 所以右侧需要容器宽：`vcW`（根 Stack onAreaChange 实测）；未测到时退回 360（竖屏默认宽）。
+   */
+  private edgeAnchorX(isVolume: boolean): number {
+    const half: number = this.edgePillRadius();
+    if (isVolume) {
+      // 面板左缘 = edgeMargin ⇒ 面板中心 = edgeMargin + 半宽
+      return this.edgeMargin() + half - 0.5;
+    }
+    const w: number = this.vcW > 0 ? this.vcW : 360;
+    // 面板右缘 = 容器宽 - edgeMargin ⇒ 面板中心 = w - edgeMargin - 半宽
+    return w - this.edgeMargin() - half - 0.5;
+  }
+
+  /**
+   * 老设备内联通道的竖条锚点 X：
+   * ⚠️ 内联通道里**这个 Column 本身就是竖条**（不是 1vp 锚点），所以定位是"竖条自身左缘"：
+   *   左（音量）= edgeMargin；右（亮度）= 容器宽 - edgeMargin - 竖条宽。
+   *   右侧用数值（vcW 实测）而不是 '100%' + translate，避免同 popup 通道那类边缘偏移问题。
+   */
+  private edgeLegacyAnchorX(): Length {
+    if (this.gestureHintType === 'volume') return this.edgeMargin();
+    const w: number = this.vcW > 0 ? this.vcW : 360;
+    return w - this.edgeMargin() - this.edgePillW();
+  }
+
+  /**
+   * ⭐ 老设备内联通道的**卡片顶边** y（vp）。
+   *
+   * `ratio` = 该类提示的基准中心比例（seek 0.30 / 竖条 0.50 / 长按 0.10）。
+   * 为什么必须给"顶边"而不是继续用 `translate({y:'-50%'})` 居中：
+   *   translate 的 −50% 是**相对自身尺寸**的，卡片越高越往上顶 ⇒ 高度生长时变成"上下对开"，
+   *   观感上就是"有时从上往下、有时从下往上"（用户 2026-09-24 反馈）。
+   *   改成顶边固定后，高度只往下长 ⇒ 与 popup 通道一样是纯"卷帘"。
+   * 缩略图异步到达（结构 +Δ）时再上顶 Δ/2（`hintRise()`）以保持中心不动。
+   */
+  private legacyHintTopY(ratio: number): Length {
+    if (this.vcH <= 0) return `${Math.round(ratio * 100)}%`;
+    return this.vcH * ratio - this.hintShownHeight() / 2 - this.hintRise();
+  }
+
+  /**
+   * 把 @Link 的提示状态拆成 bindPopup 用的派生 @State（每个锚点一个）：
+   * seek 胶囊 / 音量竖条 / 亮度竖条 / 长按加速胶囊。
+   * （popup 锚点常驻、显隐靠状态，所以必须用 @State 驱动）
+   */
+  syncHintPopups(): void {
+    const show: boolean = this.showGestureHint && !!this.gestureHintMainText;
+    // ⭐ 提示**类型中途切换**（竖滑切横滑：音量 ↔ seek）时也要重来一遍：
+    //   冻结的 offset / 结构高度是按"当时的类型"算的，不重算会把竖条的 140 用在 seek 卡上
+    //   （高度、位置全错，卷帘方向也跟着乱）—— 这是"时对时错"的另一个来源。
+    const typeChanged: boolean = show && this.lastHintType !== this.gestureHintType;
+    // ⭐ 缩略图生长系数的初值只在「提示从隐藏 → 显示」那一刻定：
+    //   拖动过程中 gestureHintMainText 每变一次都会进这里，若无条件重算会把
+    //   正在播放的 220ms 生长动画直接掐断（图瞬间满高）。
+    if (show && (!this.lastHintShown || typeChanged)) {
+      // ⭐ 缩略图**开场一律不显示**（哪怕位图已缓存）：先只让填充条走完卷帘，
+      //   缩略图等卷帘 onFinish 再弹簧卷帘进来（用户 2026-09-24 要求"填充先完成动画"）。
+      this.seekThumbGrow = 0;
+      // ⭐ 整卡卷帘：先把生长系数压回起点（面板仍有尺寸 ⇒ 位置可被系统测到），
+      //   再在**内容挂载后**启动动画推到 1（见 startHintGrow：onAppear + 兜底定时器双通道）。
+      //   ⚠️ 同一帧内连着赋两次 @State 只有最后一次生效 ⇒ 不能和 animateTo 写在同一帧。
+      //   ⭐ 竖条例外：它不做卷帘（改为横向"边缘滑入"），高度**直接置满** —— 否则 hintCardCurH
+      //      会停在 0.12 高（16.8vp），留个矮窗口纯属多余（滑入是弹层过渡，与内容高度无关）。
+      this.hintGrow = this.isEdgePill() ? 1 : this.growStart();
+      this.hintCurtainGen++;
+      this.cancelHintGrow();
+      // ⭐ 冻结本次显示的**基准高度**（不含缩略图槽）与垂直偏移：
+      //   offset = −H₀/2 且在卷帘期间恒定 ⇒ 面板顶边固定 ⇒ 永远自上而下展开；
+      //   锚点补偿只用于"缩略图那段生长"，见 hintRise()。
+      this.hintShownH = this.hintBaseH();
+      this.hintOffsetY = -(this.hintShownH / 2);
+      this.startHintGrowSoon();
+      this.scheduleRevealFallback();
+    } else if (!show) {
+      // ⭐ 退场卷帘：把"显示"那一刻长出来的高度**原路收回**（与入场对称，见 startHintCollapse）；
+      //   缩略图槽的 `seekThumbGrow = 0` 已并进那次 animateTo，不再瞬清（瞬清在可见的退场动画里会抖）
+      this.startHintCollapse();
+      this.cancelHintGrow();
+      // ⚠️ 这里**不重置 hintGrow**：收缩由 startHintCollapse() 平滑播完，重置只在下次"显示"那一刻做。
+    }
+    this.lastHintShown = show;
+    this.lastHintType = show ? this.gestureHintType : '';
+    // ⭐ 长按：每次"从隐藏 → 显示"都（a）把弹入系数压回起点并启动原地弹入，（b）播一次涟漪
+    const holdShow: boolean = show && this.gestureHintType === '';
+    if (holdShow && !this.lastHoldShown) {
+      this.holdPop = this.holdPopStart();
+      this.cancelHoldPop();          // 复位"已启动"标记与兜底定时器（不动 holdPop）
+      this.startHoldPopSoon();
+      this.playHoldRipple();
+    } else if (!holdShow && this.lastHoldShown) {
+      this.cancelHoldPop();
+      this.resetHoldRipple();
+      // ⭐ 退场：外壳高度 + 内容 scale **一起缩回起点**（入场 0.62 → 1 的逆动作）。
+      //   ⚠️ 与入场同一条时间轴：`holdAnchorY()` 会跟着缩量补偿，所以是"原地缩回"而不是缩小。
+      //   ⚠️ 时长 180ms ≤ 弹层出场 200ms（`hintTransition()`），别让弹层先销毁把收缩截断。
+      //   ⚠️ `cancelHoldPop()` 只清定时器/标记，**不动 holdPop**（老注释"不重置 holdPop"那句话
+      //     在"没有退场动画"的前提下才成立，现在是 animateTo 平滑缩回）。
+      animateTo({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 180, curve: Curve.EaseIn }, () => {
+        this.holdPop = this.holdPopStart();
+      });
+    }
+    this.lastHoldShown = holdShow;
+    this.pillPopupVisible = show && this.gestureHintType === 'seek';
+    this.holdPopupVisible = show && this.gestureHintType === '';
+  }
+
+  /**
+   * 提示胶囊右侧的「相对位移」文案：相对本次交互的**起点**前进/后退了多少秒。
+   * 例：`+10S`（前进）/ `-10S`（后退）/ `0S`（没动）。
+   * 起点由播放页给出（拖动进度条 = 按下时的位置；视频区手势 = 手指落下的位置），
+   * 起点无效（<0）时返回空串，右侧不占位。
+   */
+  private hintDeltaText(): string {
+    if (!this.hintDeltaValid()) return '';
+    const d: number = this.hintDeltaSec();
+    if (d === 0) return '0S';
+    return `${d > 0 ? '+' : ''}${d}S`;
+  }
+
+  /**
+   * 相对位移的颜色：后退红 / 前进绿 / 没动用弱化的白。
+   * 红绿沿用本组件已有的 `#FF5A5A` / `#57C15A`，不引入新色值。
+   */
+  private hintDeltaColor(): string {
+    if (!this.hintDeltaValid()) return '#B3FFFFFF';
+    const d: number = this.hintDeltaSec();
+    if (d > 0) return '#57C15A';
+    if (d < 0) return '#FF5A5A';
+    return '#B3FFFFFF';
+  }
+
+  /** 相对位移是否可用（起点有效、时长已知、比例已知） */
+  private hintDeltaValid(): boolean {
+    return this.gestureHintBase >= 0 && this.duration > 0 && this.gestureHintProgress >= 0;
+  }
+
+  /** 相对位移秒数（四舍五入，与文案/颜色同源） */
+  private hintDeltaSec(): number {
+    return Math.round(this.duration * this.gestureHintProgress - this.gestureHintBase);
+  }
+
+  // ⭐ 沉浸光感胶囊内容（bindPopup builder）：外框/材质由 CustomPopupOptions 负责
+  //   （systemMaterial 挂 ImmersiveMaterial，radius 见 hintRadius），builder 只画内容。
+  //   ⚠️ 材质层在 backgroundColor 之下，内容根不要再叠不透明底色 / backgroundBlurStyle。
+  @Builder
+  gesturePillBuilder() {
+    if (this.gestureHintType === 'seek') {
+      this.seekCard();
+    }
+    // ⚠️ 音量/亮度原先也在这个 builder 里（水平胶囊 + 图标 + 数字 + 96vp 进度条），
+    //    2026-09-24 方案 C 已改为贴边竖条 —— 见 `edgePillInner()`。
+    //    这里不再保留旧分支，避免两份同款内容漂移（红线 9）。
+  }
+
+  /**
+   * ⭐ seek 卡片 = 缩略图槽 + 满铺填充条（方案 S1，时间行直接坐进填充里）。
+   *
+   * **popup 通道与老设备内联通道共用本 builder**（红线 9：同款外观不许留两份副本）。
+   * 卷帘做法：外壳高度 = `hintCardCurH()`（起点高 × hintGrow + 结构增量 × 缩略图系数）并裁切，
+   * 内容按满尺寸绘制 ⇒ **自上而下**露出；顶边由锚点/offset 恒定保证（见 `hintOffsetY`）。
+   */
+  @Builder
+  seekCard() {
+    Column() {
+      this.seekCardBody();
+    }
+    .height(this.hintCardCurH())
+    .clip(true)
+    // 卷帘在"面板真正挂载"之后才开始（否则面板一创建就是终态 = 看不见动画）
+    .onAppear(() => { this.startHintGrow(); })
+  }
+
+  @Builder
+  seekCardBody() {
+    Column() {
+      if (this.thumb.pm) {
+        // 缩略图：**图像本身按满尺寸绘制**，外层容器高度按"到达系数"生长并裁切 ⇒ 自上而下露出。
+        //   ⚠️ 不要直接改 Image 高度 + Cover：那样看到的是"图像的中间带"在被裁，方向感不对。
+        Stack({ alignContent: Alignment.Top }) {
+          Image(this.thumb.pm!)
+            .width(this.thumbW())
+            .height(this.seekThumbH())
+            .borderRadius(12)
+            .objectFit(ImageFit.Cover)
+        }
+        .width(this.thumbW())
+        .height(this.thumbGrowH())
+        .clip(true)
+        .margin({ bottom: this.thumbGrowGap() })
+      }
+      this.seekBarBody(this.hintContentW());
+    }
+    .alignItems(HorizontalAlign.Center)
+    .padding(8)
+  }
+
+  /**
+   * ⭐ seek 的「满铺填充条」（2026-09-24 方案 S1）—— 时间行直接坐在填充条里。
+   *
+   * 结构（两层）：
+   *   ① 填充：左起、宽 = 百分比、**比胶囊内缩一圈**（四周 6vp，`edgeInset()`；
+   *      ⚠️ 音量/亮度竖条 2026-10-31 起已改满宽、不再用它），自身是**完整胶囊**
+   *      （圆角 = 内圈高/2）—— 未填充处就是玻璃本身（无轨道底条）；
+   *   ② 内容：左「目标时间」（分 / 秒各自翻牌）、右「相对位移」，浮在填充之上。
+   * 尺寸：宽由调用方给（= 缩略图宽，无图时也是同一宽度以保证横向不跳），高 40、全圆（radius 20）。
+   *
+   * ⚠️ 白字会压在半透明填充上：进度 90% 时对比最弱 ⇒ 挂一层很淡的 textShadow 兜底
+   *   （与详情页"白字压在亮海报上"同一手法），任何进度下都读得清。
+   * ⚠️ **卷帘不在这里**：整卡的自上而下展开由外层 `seekCard()` 的裁切负责，
+   *   这里只画满尺寸内容（早先这一层自己也套了一个 CurH 外壳 ⇒ 与新外壳重复裁切）。
+   * ⚠️ 新机（popup 通道）与老设备（内联通道）共用本 builder + `seekCard()`（红线 9）。
+   */
+  @Builder
+  seekBarBody(w: number) {
+    Stack({ alignContent: Alignment.Start }) {
+      // ① 填充（左起；内缩一圈 + 自身全圆 = 一根完整胶囊）
+      Row()
+        .width(`${this.gestureHintProgress * 100}%`)
+        .height('100%')
+        .backgroundColor('#47FFFFFF')
+        .borderRadius(this.seekBarFillRadius())
+      // ② 内容（浮在填充之上）
+      Row() {
+        // ⭐ 目标时间必须拆成「分 / 冒号 / 秒」三个 Text 才能翻牌：
+        //   整串 `1:02` 含冒号 → 不是正整数 → contentTransition 被**静默忽略**（真机实测确认）。
+        //   拆开后两段各自是纯数字，都挂翻牌；冒号永不变化，不挂。
+        Row() {
+          Text(this.hintTimeMin())
+            .fontSize(18)
+            .fontColor('#FFFFFF')
+            .fontWeight(FontWeight.Medium)
+            .textShadow({ radius: 4, color: '#66000000', offsetX: 0, offsetY: 1 })
+            .contentTransition(this.numFlip())
+          Text(':')
+            .fontSize(18)
+            .fontColor('#FFFFFF')
+            .fontWeight(FontWeight.Medium)
+            .textShadow({ radius: 4, color: '#66000000', offsetX: 0, offsetY: 1 })
+          Text(this.hintTimeSec())
+            .fontSize(18)
+            .fontColor('#FFFFFF')
+            .fontWeight(FontWeight.Medium)
+            .textShadow({ radius: 4, color: '#66000000', offsetX: 0, offsetY: 1 })
+            .contentTransition(this.numFlip())
+        }
+        .alignItems(VerticalAlign.Center)
+        // 右：+10S 绿（前进）/ -10S 红（后退）/ 0S 弱化白；起点无效时不占位
+        Text(this.hintDeltaText())
+          .fontSize(18)
+          .fontColor(this.hintDeltaColor())
+          .fontWeight(FontWeight.Medium)
+          .textShadow({ radius: 4, color: '#66000000', offsetX: 0, offsetY: 1 })
+      }
+      .width('100%')
+      .height('100%')
+      // 内容相对**内圈**再留 6vp（外圈已有 6）⇒ 与卡边共 12vp，和原来的排版一致
+      .padding({ left: 6, right: 6 })
+      .justifyContent(FlexAlign.SpaceBetween)
+      .alignItems(VerticalAlign.Center)
+    }
+    .width(w)
+    .height(this.seekBarH())
+    // Detached native popups do not inherit the control layer's HDR effect.
+    .foregroundFilter(playbackHdrUiFilter(this.hintUsePopup ? this.hdrUiRatio : 1))
+    // 全圆（= 高/2）
+    .borderRadius(this.seekBarH() / 2)
+    // 内缩 6vp：填充比胶囊小一圈（用户要求）
+    .padding(this.edgeInset())
+    .clip(true)
+  }
+
+  /** 竖条内容；外壳（模糊/底色/阴影）由 `PlayerLevelBar` 自带，这里只负责尺寸、HDR 与进场。 */
+  @Builder
+  edgePillInner() {
+    Column() {
+      this.edgePillBody();
+    }
+    .width(this.edgePillW())
+    .height(this.hintCardCurH())
+    // ⛔ 不要 `.clip(true)`：弹性形变会超出 64×144；外壳裁切由 NativeSlider 自己完成。
+    // 卷帘在"面板真正挂载"之后才开始（否则面板一创建就是终态 = 看不见动画）；竖条已被拦在
+    // startHintGrow 之外（改走弹层过渡），这里的调用对它无害
+    .onAppear(() => { this.startHintGrow(); })
+  }
+
+  /** ControlCenterLab 原生材质、液面光照、粒子、弹性形变及动态图标。 */
+  @Builder
+  edgePillBody() {
+    PlayerLevelBar({
+      progress: this.gestureHintProgress,
+      kind: this.gestureHintType,
+      barWidth: this.edgePillW(),
+      barHeight: this.edgePillH(),
+      adjusting: this.gestureHintActive,
+      adjustmentMotion: this.gestureHintMotion,
+      headphones: this.outputUsesHeadphones,
+      headphoneIcon: this.outputHeadphoneIcon
+    })
+  }
+
+  // ⭐ 长按加速胶囊内容（bindPopup builder）： gooey_balls 转圈图标
+  @Builder
+  holdPillBuilder() {
+    // ⭐ 长按 = **原地弹入**（用户 2026-09-24 选定）：显隐交给外壳尺寸 + 内容 scale（见 holdPillShell），
+    //   弹层自己的 transition 只做淡入淡出（不带 scale —— 它的缩放参照系不是胶囊，方向会乱，见 startHoldPop）。
+    this.holdPillShell();
+  }
+
+  /** 长按胶囊的**内容**：按满尺寸绘制，自身 `scale` 跟着 `holdPop` 弹（原点默认=自身中心） */
+  @Builder
+  holdPillContent() {
+    Column() {
+      Image($r('app.media.gooey_balls1'))
+        .width(22).height(22)
+    }
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .width(this.holdPillW())
+    .height(this.holdPillH())
+    .foregroundFilter(playbackHdrUiFilter(this.hintUsePopup ? this.hdrUiRatio : 1))
+    .padding({ left: 22, right: 22, top: 7, bottom: 7 })
+    .scale({ x: this.holdPop, y: this.holdPop })
+  }
+
+  /**
+   * ⭐ 长按胶囊的**外壳**：高度 = 目标高 × `holdPop`（弹层材质/圆角按内容布局尺寸绘制
+   * ⇒ 玻璃真的在弹），内容满尺寸居中、被裁切 ⇒ 视觉是**从中心向上下扩开**，不是从某条边拉开。
+   * 两条通道共用（红线 9）。
+   *
+   * ⚠️ **只动高度、不动宽度**（刻意）：`Placement.Bottom` 的垂直规则是"顶边锁在锚点下"（可算、可补偿），
+   *   而"面板宽度变化时弹层会不会逐帧重新水平居中"**没有实证**（工程里此前只有高度在长：
+   *   竖条 140、seek 卡 172 都是只变高）。若宽度也跟着变而弹层不重新居中，就会变成"从左侧弹"——
+   *   那就是换了个方向的同一个 bug。⇒ 宽度固定，靠**内容 scale**（原点=自身中心，见 holdPillContent）出弹感。
+   */
+  @Builder
+  holdPillShell() {
+    Stack({ alignContent: Alignment.Center }) {
+      this.holdPillContent();
+    }
+    .width(this.holdPillW())
+    .height(this.holdPillH() * this.holdPop)
+    .clip(true)
+    // 弹入在"面板真正挂载"之后才开始（否则面板一创建就是终态 = 看不见动画）
+    .onAppear(() => { this.startHoldPop(); })
+  }
+
+  // ⭐ 顶部中间状态栏：网速 · 时间 · 电量（横屏全屏，居中；左右组等宽 88vp，时间严格居中）
+  @Builder
+  topBarStatusInfo() {
+    Row() {
+      // 网速组（图标 + 定宽文本：右对齐→右侧稳定、数值变化向左生长）
+      Row() {
+        Image($r('app.media.heart_rate'))
+          .width(20)
+          .height(20)
+          .fillColor('#FFFFFF')
+          .opacity(0.85)
+          .margin({ right: 2 })
+          .scale({ x: this.status.speedPulse ? 1.1 : 1, y: this.status.speedPulse ? 1.1 : 1 })
+          .animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.Sharp })
+          .transition(this.gatedT(
+            TransitionEffect.OPACITY.animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.EaseInOut })
+              .combine(TransitionEffect.scale({ x: 0.92, y: 0.92 }).animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.EaseOut }))
+          ))
+        Text(this.status.speedText)
+          .fontSize(14)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFFFFF')
+          .width(66)
+          .maxLines(1)
+          .textAlign(TextAlign.End)
+          .transition(this.gatedT(
+            TransitionEffect.OPACITY.animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.EaseInOut, delay: 40 })
+              .combine(TransitionEffect.translate({ y: 6 }).animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.EaseOut, delay: 40 }))
+          ))
+      }
+      .width(88)
+
+      Text('·')
+        .fontSize(14)
+        .fontColor('#FFFFFF')
+        .opacity(0.5)
+        .margin({ left: 5, right: 5 })
+
+      Text(this.status.clockText)
+        .fontSize(14)
+        .fontWeight(FontWeight.Bold)
+        .fontColor('#FFFFFF')
+        .width(48)
+        .maxLines(1)
+        .textAlign(TextAlign.Center)
+          .transition(this.gatedT(
+            TransitionEffect.OPACITY.animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.EaseInOut, delay: 40 })
+              .combine(TransitionEffect.translate({ y: 6 }).animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.EaseOut, delay: 40 }))
+          ))
+
+      Text('·')
+        .fontSize(14)
+        .fontColor('#FFFFFF')
+        .opacity(0.5)
+        .margin({ left: 5, right: 5 })
+
+      // 电量组（文本 + 图标，与网速组等宽 88vp，时间两侧均衡）
+      Row() {
+        Text(this.status.batteryText)
+          .fontSize(14)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFFFFF')
+          .width(40)
+          .maxLines(1)
+          .textAlign(TextAlign.Start)
+          .transition(this.gatedT(
+            TransitionEffect.OPACITY.animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.EaseInOut, delay: 40 })
+              .combine(TransitionEffect.translate({ y: 6 }).animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.EaseOut, delay: 40 }))
+          ))
+        Image($r(this.status.isCharging ? 'app.media.battery_charge14' : 'app.media.batteryfull_32'))
+          .width(20)
+          .height(20)
+          .fillColor(this.status.isLowBattery ? '#FF5A5A' : this.status.isMediumBattery ? '#FFB300' : this.status.isCharging ? '#57C15A' : '#FFFFFF')
+          .opacity(this.status.isLowBattery ? (this.status.blinkPhase ? 0.4 : 1)
+            : this.status.isCharging ? (this.status.blinkPhase ? 0.75 : 1) : 0.85)
+          .margin({ left: 2 })
+          .animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 500, curve: Curve.Linear })
+          .transition(this.gatedT(
+            TransitionEffect.OPACITY.animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.EaseInOut })
+              .combine(TransitionEffect.scale({ x: 0.92, y: 0.92 }).animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 250, curve: Curve.EaseOut }))
+          ))
+      }
+      .width(88)
+    }
+    .position({ x: '50%', y: 3 })
+    .translate({ x: '-50%' })
+    .hitTestBehavior(HitTestMode.None)
+  }
+
+  // ⭐ 挂载首帧禁用入场过渡：进/出全屏时控制栏全新挂载，重放 transition 会与全屏动画叠加产生闪烁
+  private gatedT(effect: TransitionEffect): TransitionEffect {
+    return this.controlsMounted ? effect : TransitionEffect.IDENTITY;
+  }
+
+  /**
+   * 提示的**显隐动画**：只做淡入淡出（**尺寸变化交给"卷帘生长"**）。
+   *
+   * 2026-09-24 用户要求三种提示都改成"弹簧卷帘"（真实高度生长 + 弹性）⇒ 这里不再做 `scale`：
+   * `scale` 会把内容一起拉伸（图标/文字被压扁，用户能看出差别），卷帘是裁切式的、内容不变形。
+   * 于是分工：**尺寸 = `hintGrow` 卷帘**（seek / 长按），**竖条 = 弹层过渡 `edgePillTransition()`**
+   * （材质 + 内容整体滑入），**可见度 = 本动画**。
+   *
+   * 入场 170ms 弹性淡入（与卷帘同一条 `springMotion`，同频读起来是一个动作）；
+   * 出场 **200ms** `EaseIn` 淡出。
+   *
+   * ★★ 2026-09-24 二次修正（用户："音量/亮度竖条、seek 填充条、长按加速胶囊**都是只有显示动画，
+   *    为什么没有消失时的动画？**"）—— 上一版出场是 **110ms 纯透明度**，且**一处位移/尺寸都没写**：
+   *      · 入场是 170~300ms 的"卷帘生长 / 原地弹入 / 边缘滑入 + 回弹"，
+   *        出场是 110ms 的纯淡出 ⇒ **时长只有入场的 1/2~1/3、幅度为零**；
+   *      · 人眼对 100ms 量级的纯淡出基本无感 ⇒ 读起来就是"啪一下没了"，而不是"收起来了"。
+   *    ⇒ 现在改成**入场动作的逆动作**：本函数只负责"弹层淡出"这一半（时长放宽到 200ms，
+   *      要**盖住**内容侧的收缩动画，否则弹层先销毁、收缩被截断）；
+   *      "卷帘收起"那一半由 `startHintCollapse()` 在隐藏那一刻驱动内容（hintGrow / holdPop）
+   *      —— 与入场的"内容生长 + 弹层淡入"严格对称。
+   *    ⚠️ 弹层出场时长 **200ms ≥ 内容收缩 180ms**（`startHintCollapse()`），改一个必须改另一个。
+   * ⚠️ `gatedT()`：VideoControls 常驻挂载，首帧不能让几个提示各"演"一遍入场。
+   */
+  private hintTransition(): TransitionEffect {
+    return this.gatedT(
+      TransitionEffect.asymmetric(
+        TransitionEffect.OPACITY.animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 170, curve: curves.springMotion(0.3, 0.9) }),
+        TransitionEffect.OPACITY.animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 200, curve: Curve.EaseIn })
+      )
+    );
+  }
+
+  /**
+   * ⭐ 音量/亮度竖条的**边缘滑入 + 回弹**（方案 A，2026-09-24 二次修正）。
+   *
+   * ★ **为什么必须走弹层 transition，不能用内容层 `.translate()`**：
+   *   玻璃是弹层材质、内容是我们自己画的。用内容 translate 时，玻璃在**弹层创建**那一刻就开始
+   *   170ms 淡入，内容却要等**内容挂载**之后再滑 220ms —— 两条时间轴的起点与长度都不同 ⇒
+   *   用户原话："**内外的动画好像不一致，而且太快了。好像沉浸光感不是滑进来的，是直接出现的**"
+   *   （玻璃先到、只有内容在滑）。
+   *   transition 是**弹层自身**的入场过渡：材质与内容在同一个节点、同一条时间轴上完成位移与淡入
+   *   ⇒ 内外天然一致，且与"弹层何时创建"无关（由系统在入场统一驱动）。
+   *
+   * 回弹：`springMotion(0.36, 0.62)` —— 阻尼比 < 1 才有过冲（到位后越过约 8% 再弹回）。
+   *   起点 56vp ⇒ 约 4.7vp。想更明显就加大 `edgeSlideDist()`（过冲位移与起点成正比）。
+   * 时长 **300ms**（上一版内容滑入 220ms + 玻璃 170ms，用户反馈"太快了"）。
+   * ⚠️ `TransitionEffect.translate` 的参照系就是**弹层自身**（不像 `scale` 需要显式 centerX/centerY ——
+   *   那个坑的根因正是"参照系不是元素自己"），所以方向不会随布局变。
+   * ⚠️ **出场 = 入场的逆动作**（2026-09-24 二次修正）：原路**滑回边缘**（同一位移量 `offset`）
+   *   并同步淡出，200ms `EaseIn`（加速离开）。
+   *   ★ 上一版出场是"**不带位移**、110ms 纯淡出"（当时的理由是"消失要利落，滑出去会和淡出打架"），
+   *     用户反馈："都是只有显示动画，为什么没有消失时的动画？" —— 竖条**滑进来**却**原地消失**，
+   *     观感就是"啪一下没了"：入场那 300ms 的位移在这边一点回声都没有。
+   *   ⇒ 现在"从哪来回哪去"：`translate(offset)` 与入场同值、只换曲线与时长（300 → 200ms 稍短）。
+   * ⚠️ 与 `hintTransition()` 一样过 `gatedT()`：挂载首帧不能让它自己演一遍入场。
+   */
+  private edgePillTransition(): TransitionEffect {
+    const offset: number = this.edgeSlideDir() * this.edgeSlideDist();
+    return this.gatedT(
+      TransitionEffect.asymmetric(
+        TransitionEffect.translate({ x: offset })
+          .animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 300, curve: curves.springMotion(0.36, 0.62) })
+          .combine(TransitionEffect.OPACITY.animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 300, curve: curves.springMotion(0.36, 0.9) })),
+        TransitionEffect.translate({ x: offset })
+          .animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 200, curve: Curve.EaseIn })
+          .combine(TransitionEffect.OPACITY.animation({ expectedFrameRateRange: { min: 60, max: 120, expected: 120 }, duration: 200, curve: Curve.EaseIn }))
+      )
+    );
+  }
+
+  /**
+   * 数字翻转（NumericTextTransition）—— 拖动时数值"滚"上去，而不是硬跳一下。
+   *
+   * 官方约束（《文本组件公共接口》NumericTextTransition，@since 20）原文：
+   *   「数字翻牌动效。仅限正整数，不支持小数和负数。不支持渐变色和 Text 跑马灯模式。
+   *     不支持选中，copyOption 属性无效。当文本存在子组件时或通过属性字符串设置时，数字翻牌失效。」
+   * ★ 真机实测（2026-09-16）：音量 / 亮度（`45`）**会**翻，seek 的 `1:02` **不翻** ——
+   *   印证了"必须是正整数"这条：**冒号让它不再是一个正整数**。官方 Text API 页的示例18 也只演示了
+   *   `Text(this.number + '')`（纯整数 @State），没有任何"含非数字字符"的用法。
+   *   ⇒ 结论：想让 `m:ss` 翻牌，**必须先把它拆成纯数字的片段**
+   *     （「分」「秒」各一个 Text + 冒号单独一个 Text），见下方 `hintTimeMin()` / `hintTimeSec()`
+   *     与时间行的三个 Text。整串 `m:ss` 挂着是**静默无效**的（不报错、不留残影，就是不动）。
+   *
+   * 据此只给**纯数字**的文本挂载：
+   *   - 音量 / 亮度百分比（`gestureHintMainText` 去掉 '%' 后是纯正整数）—— 实测会翻；
+   *   - seek 目标时间的「分」与「秒」两个片段（拆分后各自都是纯数字）；
+   *   - seek 右侧位移（`+11S` / `-10S` / `0S`）**故意不挂**：含正负号，而"负数不支持"是明文约束，
+   *     大概率出现"前进会滚、后退硬跳"的不一致观感 —— 一致地不动，比不一致地动要好。
+   *   - 分隔符冒号自己一个 Text 且**不挂**：它永不变化，没有可翻的内容。
+   *
+   * 刷新频率：提示文本最快也就秒级（m:ss）或个位级（百分比）变化，不会出现
+   * "每帧重置翻牌动画导致数字长期发虚"的情况（这一点是数字翻牌最容易翻车的地方）。
+   * enableBlur 保持默认 false：胶囊本身已有 backdropBlur，再叠数字模糊会发糊且白耗 GPU。
+   */
+  private numFlip(): ContentTransition {
+    return new NumericTextTransition({ flipDirection: FlipDirection.DOWN, enableBlur: false });
+  }
+
+  /**
+   * seek 目标时间的「分」片段（纯数字，可翻牌）。
+   * `VideoPlayerPage.formatDuration()` 的实现是 `${min}:${sec.padStart(2,'0')}`，且分钟**不做 60 上限**
+   * （3800s → `63:20`）—— 所以字符串**恒为"单冒号两段"**，不会出现 `h:mm:ss` 三段。
+   * 因此按第一个冒号切分即可，无需处理多冒号。
+   */
+  private hintTimeMin(): string {
+    const t: string = this.gestureHintMainText;
+    const i: number = t.indexOf(':');
+    return i >= 0 ? t.substring(0, i) : t;
+  }
+
+  /** seek 目标时间的「秒」片段（`padStart(2,'0')` 补零，如 `02`；补零不影响"是否全为数字"） */
+  private hintTimeSec(): string {
+    const t: string = this.gestureHintMainText;
+    const i: number = t.indexOf(':');
+    return i >= 0 ? t.substring(i + 1) : '';
+  }
+
+  aboutToAppear() {
+    this.statusOwnerAttached = true;
+    this.refreshStatusSampling();
+    // 挂载完成后放行 transition（仅影响之后镜像切换、控制栏显隐等场景的过渡）
+    setTimeout(() => {
+      this.controlsMounted = true;
+    }, 120);
+  }
+
+  aboutToDisappear() {
+    this.statusOwnerAttached = false;
+    this.status.stop();
+  }
+
+  // ═══ ⭐ 镜像布局：组内顺序反序 = 子项条件排列 + 间距两侧翻转（Row 确定性布局）═══
+
+  @Builder
+  private topGlassAction(icon: Resource, label: string, controlId: string, action: () => void,
+    tint: string = '#FFFFFF') {
+    Column() {
+      HeaderGlassControl({ label: label, controlId: controlId, onActivate: action }) {
+        Image(icon).width(22).height(22).fillColor(tint).hitTestBehavior(HitTestMode.None)
+      }
+    }.width(40).height(40)
+  }
+
+  // Preserve each action and the mirrored ordering of the fullscreen toolbar.
+  // UP主头像+名字胶囊（点击返回）
+  // 关注按钮（胶囊外圆形遮罩：已关注主题色、未关注半透明白）
+  // ⭐ 上一集按钮（仅全屏且有上一集；图标为下一集水平翻转）
+  // 播放/暂停按钮（点播模式）
+  // ⭐ 下一集按钮（仅全屏且有下一集）
+  // 弹幕开关按钮
+  // ⭐ 发弹幕胶囊按钮（间距由胶囊单独承担：8+14+12=34vp 视觉间隙）
+  // 与评论页输入胶囊同款 capsule 材质，全圆角；视频上的前景保持白色保证可读。
+  // ▶▶ 倍速按钮（仅全屏点播）
+  // HD 画质按钮（仅全屏点播）
+  // 全屏评论浮层按钮（仅全屏点播）
+
+
+  // 选集按钮（仅全屏且有多集）
+  // 全屏切换按钮
+  // 顶部返回按钮：全屏点播时显示「头像+名字」胶囊（点击返回）+ 胶囊外关注按钮；无资料时回退为返回箭头
+  // 顶部右侧按钮组（后台播放/比例/更多，仅点播全屏，纯图标）
+  // 底部左侧按钮组（点播：上一集/播放/下一集/弹幕开关/发弹幕；直播：LIVE 标识+在线人数/下一集）
+  // 底部右侧按钮组（倍速/画质/选集/全屏；grouped=true 时包一层 Row，镜像对调时保持组内紧凑）
+
+  private hasSeekDuration(): boolean {
+    return Number.isFinite(this.duration) && this.duration > 0;
+  }
+
+  private seekDisplayTime(): number {
+    if (!this.hasSeekDuration() || !Number.isFinite(this.currentTime)) return 0;
+    return Math.max(0, Math.min(this.duration, this.currentTime));
+  }
+
+  @Builder
+  ReferenceSeekBar(barHeight: number, thumbSize: number, thumbColor: string) {
+    Stack({ alignContent: Alignment.Start }) {
+      // Keep buffered and played sections in the same native track geometry.
+      // OutSet reserves more space than half the visible thumb, so an external
+      // buffer layer leaks a white segment before the played section.
+      // Do not mount a native slider with a temporary 1-second range: an early
+      // resume callback can fill that range before the real duration arrives.
+      if (this.hasSeekDuration()) {
+        Slider({ value: this.seekDisplayTime(), min: 0, max: this.duration, step: 1, style: SliderStyle.OutSet })
+          .width('100%').height(barHeight).trackThickness(2)
+          .trackColor(bufferedTrack(this.bufferedUntil, this.duration)).selectedColor('#D34E7E').blockColor(thumbColor)
+          .blockSize({ width: thumbSize, height: thumbSize })
+          .onChange((value: number, mode: SliderChangeMode) => {
+            this.onSeekBarInteract(mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving, value);
+            this.currentTime = value;
+          })
+          .onTouch((event: TouchEvent) => {
+            if (event.type === TouchType.Cancel) this.onSeekBarInteract(false, this.currentTime);
+          })
+      } else {
+        Row().width('100%').height(2).backgroundColor('#4DFFFFFF')
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }.width('100%').height(barHeight)
+  }
+
+  @Builder
+  ReferenceReplayButton() {
+    if (this.isCompleted) {
+      // ⭐ 重播按钮与顶栏控件（HeaderGlassControl）同一份材质：原生沉浸光感 ULTRA_THIN + 按压白光，
+      //    降级设备走顶栏同款 COMPONENT_ULTRA_THIN 模糊底，不再使用平涂的 #55777777 灰色底。
+      //    尺寸固定 108x44（图标 26 + 间距 8 + 文字 32 ≈ 66，左右各留 21 的内边距空间，不会裁字）。
+      Stack() {
+        HeaderGlassControl({
+          controlWidth: 108, controlHeight: 44, controlId: 'player-replay', label: '重播',
+          onActivate: () => this.onReplay()
+        }) {
+          Row({ space: 8 }) {
+            Text('↻').fontSize(26).fontColor(Color.White).hitTestBehavior(HitTestMode.None)
+            Text('重播').fontSize(16).fontColor(Color.White).hitTestBehavior(HitTestMode.None)
+          }
+        }
+      }
+      .position({ x: '50%', y: '50%' }).translate({ x: '-50%', y: '-50%' })
+      .onTouch((event: TouchEvent) => event.stopPropagation())
+    }
+  }
+
+  @Builder
+  ReferenceHalfScreenControls() {
+    Column() {
+      Blank().layoutWeight(1)
+      Row({ space: 6 }) {
+        Stack() {
+          Image(this.isPlaying ? $r('app.media.ref_pause') : $r('app.media.ref_play_triangle'))
+            .width(24).height(24).fillColor('#FFFFFF')
+        }.width(40).height(44).id('portrait-play-pause').onClick(() => this.togglePlayPause())
+        Stack({ alignContent: Alignment.Start }) {
+          Row() { this.ReferenceSeekBar(44, 9, '#D34E7E') }.width('100%')
+          if (this.skipMarksJson.length > 0) {
+            Row()
+              .width(this.skipTrackW_())
+              .height(3)
+              .position({ x: 14, y: 20.5 })
+              .linearGradient(this.skipGradient())
+              .zIndex(2)
+              .hitTestBehavior(HitTestMode.None)
+          }
+        }.layoutWeight(1).height(44)
+        .onAreaChange((_old: Area, area: Area) => {
+          this.seekBarStackW_ = Number(area.width);
+        })
+        Text(`${this.formatTime(this.currentTime)}/${this.formatTime(this.duration)}`)
+          .fontSize(12).fontColor('#FFFFFF').maxLines(1)
+        Stack() {
+          Image($r('app.media.ref_fullscreen')).width(24).height(24).fillColor('#FFFFFF')
+        }.width(40).height(44).onClick(() => this.toggleFullscreen())
+      }.width('100%').height(52).padding({ left: 4, right: 4, bottom: 8 })
+        .linearGradient({ direction: GradientDirection.Top, colors: [['#66000000', 0], ['#00000000', 1]] })
+    }.width('100%').height('100%').id('reference-half-screen-controls')
+  }
+
+  @Builder
+  ReferenceFullscreenTopBar() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Row({ space: 6 }) {
+        HeaderBackButton({ iconColor: '#FFFFFF', onBack: () => this.onBackPress() })
+        Text(this.videoTitle)
+          .fontSize(15).fontColor('#FFFFFF').maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Row({ space: 14 }) {
+          Stack({ alignContent: Alignment.TopStart }) {
+            Column() {
+              HeaderGlassControl({ label: '点赞', controlId: 'fullscreen-header-like', onActivate: () => this.onLikePress() }) {
+                Image($r('app.media.ref_like')).width(23).height(23)
+                  .fillColor(this.isLiked ? '#D34E7E' : '#FFFFFF').hitTestBehavior(HitTestMode.None)
+              }
+            }.width(40).height(40)
+            Text(this.likeCountLabel).fontSize(9).fontColor('#FFFFFF').maxLines(1)
+              .position({ x: 28, y: 0 }).hitTestBehavior(HitTestMode.None)
+          }.width(40).height(40)
+          Column() {
+            HeaderGlassControl({ label: '不喜欢', controlId: 'fullscreen-header-dislike', onActivate: () => this.onDislikePress() }) {
+              Image($r('app.media.ref_dislike')).width(23).height(23)
+                .fillColor(this.isDisliked ? '#D34E7E' : '#FFFFFF').hitTestBehavior(HitTestMode.None)
+            }
+          }.width(40).height(40)
+          this.topGlassAction($r('app.media.ref_coin'),
+            '投币', 'fullscreen-header-coin', () => { this.onCoinPress(); },
+            this.isCoined ? '#D34E7E' : '#FFFFFF')
+          this.topGlassAction($r('app.media.ref_share'), '分享', 'fullscreen-header-share', () => { this.onSharePress(); })
+          this.topGlassAction($r('app.media.ref_more'), '更多', 'fullscreen-header-more', () => { this.onMorePress(); })
+        }.alignItems(VerticalAlign.Center)
+      }
+      .width('100%').height(PLAYER_TOP_BAR_ROW_H)
+      .padding({ left: PLAYER_TOP_BAR_INSET_X, right: PLAYER_TOP_BAR_INSET_X, top: PLAYER_TOP_BAR_PAD_TOP })
+      .alignItems(VerticalAlign.Center)
+      .linearGradient({ direction: GradientDirection.Bottom, colors: [['#66000000', 0], ['#00000000', 1]] })
+      this.topBarStatusInfo()
+    }
+    .width('100%').height(PLAYER_TOP_BAR_BAND_H)
+  }
+
+  @Builder
+  ReferenceLandscapeFullscreenControls() {
+    Column() {
+      this.ReferenceFullscreenTopBar()
+      Blank().layoutWeight(1)
+      this.ReferenceLandscapeBottomControls()
+    }
+    .width('100%').height('100%')
+  }
+
+  @Builder
+  ReferenceLandscapeHalfScreenControls() {
+    Column() {
+      Blank().layoutWeight(1)
+      this.ReferenceLandscapeBottomControls()
+    }.width('100%').height('100%').id('reference-half-screen-controls')
+  }
+
+  @Builder
+  ReferenceLandscapeBottomControls() {
+      Column() {
+        if (!this.liveMode) {
+          Row() {
+            Text(`${this.formatTime(this.currentTime)}/${this.formatTime(this.duration)}`)
+              .fontSize(11).fontColor('#FFFFFF').maxLines(1)
+          }.width('100%').height(22).padding({ left: this.referenceLandscapeHalfScreen ? 22 : 38, right: this.referenceLandscapeHalfScreen ? 22 : 38 }).alignItems(VerticalAlign.Center)
+          Stack({ alignContent: Alignment.Start }) {
+            Row() {
+              this.ReferenceSeekBar(26, this.referenceLandscapeHalfScreen ? 9 : 7, this.referenceLandscapeHalfScreen ? '#D34E7E' : '#FFFFFF')
+            }.width('100%')
+            if (this.skipMarksJson.length > 0) {
+              Row()
+                .width(this.skipTrackWLandscape_())
+                .height(3)
+                .position({ x: 14, y: 11.5 })
+                .linearGradient(this.skipGradient())
+                .zIndex(2)
+                .hitTestBehavior(HitTestMode.None)
+            }
+          }.width('100%').height(26)
+          .padding({ left: this.referenceLandscapeHalfScreen ? 12 : 18, right: this.referenceLandscapeHalfScreen ? 12 : 18 })
+        }
+
+        Row({ space: 8 }) {
+          Row({ space: 4 }) {
+            Stack() {
+              Image(this.isPlaying ? $r('app.media.ref_pause') : $r('app.media.ref_play_triangle'))
+                .width(24).height(24).fillColor('#FFFFFF')
+            }.width(this.referenceLandscapeHalfScreen ? 30 : 38).height(46).id('landscape-play-pause').onClick(() => this.togglePlayPause())
+            if (!this.referenceLandscapeHalfScreen && this.hasMultipleEpisodes) {
+              Stack() {
+                Image($r('app.media.ic_public_play_next')).width(24).height(24).fillColor('#FFFFFF')
+              }.width(38).height(46).onClick(() => this.toggleNextEpisode())
+            }
+            Stack() {
+              Image(this.isDanmakuEnabled ? $r('app.media.ref_danmaku_checked') : $r('app.media.ref_apk_danmaku_off'))
+                .width(25).height(25)
+            }.width(this.referenceLandscapeHalfScreen ? 30 : 36).height(46).id('landscape-danmaku-toggle').onClick(() => this.toggleDanmaku())
+            Stack() { Image($r('app.media.ref_ps_danmaku')).width(24).height(24) }
+              .width(this.referenceLandscapeHalfScreen ? 30 : 36).height(46).id('landscape-danmaku-settings').onClick(() => this.onDanmakuSettingsPress())
+          }.alignItems(VerticalAlign.Center).flexShrink(0)
+
+          Row() {
+            // 评论页输入胶囊同款 capsule 材质 + 全圆角，占位文字在左；点击后打开共用弹幕编辑器。
+            NativeGlassInput({ inputHeight: 34 }) {
+              Row() {
+                Text('发个友善的弹幕见证当下').fontSize(13).fontColor(Color.White).maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+              }.width('100%').height('100%').padding({ left: 14, right: 14 })
+                .id('landscape-danmaku-send').onClick(() => this.onDanmakuPress())
+            }
+          }.layoutWeight(1)
+
+          Row({ space: 2 }) {
+            Text('字幕').fontSize(13).fontColor(this.isSubtitleEnabled ? '#D34E7E' : '#FFFFFF')
+              .height(42).padding({ left: 7, right: 7 }).id('landscape-subtitle').onClick(() => this.openBottomMenu('subtitle'))
+              .bindMenu(this.bottomMenuKind === 'subtitle', this.BottomPlaybackOptions('subtitle'), this.bottomMenuOptions())
+            if (!this.referenceLandscapeHalfScreen && this.hasMultipleEpisodes) {
+              Text('选集').fontSize(13).fontColor('#FFFFFF')
+                .height(42).padding({ left: 7, right: 7 }).onClick(() => this.onEpisodePress())
+            }
+            Text(this.playbackRate === 1 ? '倍速' : `${this.playbackRate.toFixed(2).replace(/0$/, '')}x`)
+              .fontSize(13).fontColor('#FFFFFF').height(42).padding({ left: 7, right: 7 })
+              .id('landscape-speed').onClick(() => this.openBottomMenu('rate'))
+              .bindMenu(this.bottomMenuKind === 'rate', this.BottomPlaybackOptions('rate'), this.bottomMenuOptions())
+            Text(this.qualityLabel
+              ? (this.qualityLabel.includes('帧') ? this.qualityLabel : this.qualityLabel.replace('60', ' 60帧'))
+              : '画质').fontSize(13).fontColor('#FFFFFF')
+              .maxLines(1).height(42).padding({ left: 7, right: 7 }).id('landscape-quality').onClick(() => this.openBottomMenu('quality'))
+              .bindMenu(this.bottomMenuKind === 'quality', this.BottomPlaybackOptions('quality'), this.bottomMenuOptions())
+          }.alignItems(VerticalAlign.Center).flexShrink(0)
+          if (this.referenceLandscapeHalfScreen) {
+            Stack() { Image($r('app.media.ref_fullscreen')).width(24).height(24).fillColor('#FFFFFF') }
+              .width(36).height(46).id('landscape-fullscreen').onClick(() => this.toggleFullscreen())
+          }
+        }
+        .width('100%').height(52).padding({ left: this.referenceLandscapeHalfScreen ? 12 : 18, right: this.referenceLandscapeHalfScreen ? 12 : 18 })
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%').padding({ bottom: 8 + (this.referenceLandscapeHalfScreen ? Math.max(0, this.navIndicatorHeight || 0) : 0) })
+        .id('reference-landscape-bottom-controls')
+        .onTouch((event: TouchEvent) => event.stopPropagation())
+  }
+
+  @Builder
+  ReferenceLandscapeLockButton() {
+    if (!this.hidePlaybackControls && ((!this.isLocked && this.isControlsVisible) || (this.isLocked && this.showUnlockButton))) {
+      Stack({ alignContent: Alignment.Center }) {
+        HeaderGlassControl({ label: this.isLocked ? '解锁' : '锁定', controlId: 'reference-landscape-lock',
+          onActivate: () => this.toggleLock() }) {
+          Image(this.isLocked ? $r('app.media.ref_apk_player_lock') : $r('app.media.ref_apk_player_unlock'))
+            .width(22).height(22).fillColor('#FFFFFF').hitTestBehavior(HitTestMode.None)
+        }
+      }
+      .width(40).height(40)
+      .position({ x: '100%', y: '50%' }).translate({ x: -74, y: -20 })
+      .zIndex(10)
+      .onTouch((event: TouchEvent) => event.stopPropagation())
+    }
+  }
+
+  build() {
+    Stack() {
+      // 主控制层：条件渲染，隐藏时不再拦截触摸事件
+      if (this.isControlsVisible && !this.hidePlaybackControls) {
+        if (this.referenceLandscapeHalfScreen) {
+          this.ReferenceLandscapeHalfScreenControls()
+        } else if (this.referenceHalfScreen) {
+          this.ReferenceHalfScreenControls()
+        } else if (this.referenceLandscapeFullscreen) {
+          this.ReferenceLandscapeFullscreenControls()
+
+        }
+      }
+      if ((this.referenceHalfScreen || this.referenceLandscapeFullscreen) && !this.hidePlaybackControls && !this.isLocked) {
+        this.ReferenceReplayButton()
+      }
+      if (this.referenceHalfScreen && !this.isControlsVisible && !this.hidePlaybackControls) {
+        Row() {
+          Row().height(2).width(`${this.hasSeekDuration() ? this.seekDisplayTime() / this.duration * 100 : 0}%`)
+            .backgroundColor('#D34E7E')
+        }.width('100%').height(2).position({ x: 0, y: '100%' }).translate({ y: -2 })
+          .hitTestBehavior(HitTestMode.None)
+      }
+
+      if (this.referenceLandscapeFullscreen) {
+        this.ReferenceLandscapeLockButton()
+      }
+
+      // The lab owns the complete shell. Render in normal layout so popup
+      // material/cropping cannot add a second shell or clip elastic deformation.
+      if (this.showGestureHint && this.gestureHintMainText && this.isEdgePill()) {
+        Column() { this.edgePillInner(); }
+          .position({ x: this.edgeLegacyAnchorX(), y: this.legacyHintTopY(0.50) })
+          .transition(this.edgePillTransition())
+          .hitTestBehavior(HitTestMode.None)
+      }
+
+      if (this.hintUsePopup) {
+        // ⭐ 手势提示胶囊（seek/音量/亮度）——沉浸光感 bindPopup 通道（仅材质可用设备走这里）：
+        //   CustomPopupOptions.systemMaterial 自 API 26.0.0 起支持，popup 属弹层作用域，
+        //   真材质可用（与已真机验证的 bindSheet 通道同族）。官方示例的按钮通道
+        //   （attributeModifier + ImmersiveMaterial）实际传 canUseUIMaterial:false，
+        //   官方自己也没在内容区挂真材质 —— 内容区三条路全部走不通，弹层是唯一出路。
+        //   锚点：常驻 1vp 透明点（不可 if 挂载，popup 显隐由 pillPopupVisible 状态驱动）；
+        //   mask:false 不挡手势，placement Bottom = 胶囊悬在锚点正下方、水平居中。
+        //   ⚠️ 弹层的显隐动画由我们自己给：`CustomPopupOptions.transition`（该字段 @since 12，
+        //      不设则用系统默认过渡 —— 这就是之前"新机提示像硬出现"的原因）。
+        //   ⛔⛔ **四个弹层都必须把 `onWillDismiss` 写成"函数形式"，把返回转交页面**
+        //      （2026-09-24 两轮真机 hilog 实证；前一版错误地写成 `onWillDismiss: false`）：
+        //      · 现象：提示显示时按返回键/系统侧滑返回，**页面 `onBackPress()` 根本没跑**
+        //        （该退全屏的没退、该返回的没返回）⇒ 用户要按两次返回。
+        //      · 第一轮日志（当时 onWillDismiss 是默认值 true）：
+        //          `49.474 OnBackPressed called` → `49.475 hide popup enter, targetId: 763`
+        //          → `49.476 Overlay consumed backpressed event`
+        //        —— 弹层在返回后 **1ms 就自己关了**，说明**弹层确实拿到了这次返回事件**。
+        //        官方架构指南《侧滑无法关闭弹窗》把 `OnBackPressed called` +
+        //        `Overlay consumed backpressed event` 明确列为"返回被弹窗叠加层消费"的判据
+        //        （另一种正常形态是 `router user onBackPress return true`，二者互斥）。
+        //      · ⚠️ 第二轮改成 `onWillDismiss: false` **无效**：该字段只管"弹层要不要自己关"
+        //        （实测：`hide popup` 不再由返回触发、改由我们自己 800ms 定时器收 ⇒ 字段生效了），
+        //        但事件**仍然被 Overlay 消费** —— `onWillDismiss` 挡的是"自动关闭"，
+        //        挡不住"事件进入 Overlay 路由"。用户反馈："还是不行。"
+        //      · ✅ 正解 = **函数形式**（SDK 原文 common.d.ts 14230-14238）：
+        //          "If this parameter is set to a function, the dismissal event is intercepted
+        //           and the callback function is executed. For swipes, back button, route
+        //           navigation, and the Esc key, the value of `reason` returned in the callback
+        //           function is **PRESS_BACK**."
+        //        ⇒ 弹层拿到返回后**通知我们**，我们再把返回语义转交给页面（`onOverlayBack`），
+        //          链路就是文档保证的那条，不依赖任何猜测。
+        //      · ⚠️ 回调里**绝不能调 `action.dismiss()`**：弹层显隐完全由 `syncHintPopups()`
+        //        的状态驱动，一旦被框架关掉而状态仍是 true，下次同一状态显示不出来
+        //        （"常量 true 不重评"同一个坑）。
+        //      · ⚠️ `autoCancel: false` / `mask: false` 与返回键是**两条路径**，管不到返回。
+        //      · 📌 "6.1 好像没这个问题"的真相：6.1 走的是**内联渲染**通道（没有弹层），
+        //        所以逐字没有该问题 —— 根因不是沉浸光感材质本身，而是"沉浸光感只能靠弹层承载"
+        //        这条链把提示推到了窗口根 Overlay 层。
+        Column()
+          .width(1)
+          .height(1)
+          // ⭐ y 由 seekAnchorY() 算：屏幕 30% 处，再按缩略图生长量上移半个增量 ——
+          //   否则"拖到一半图才到"的长出过程会让卡片中心比"一开始就有图"低 58vp
+          .position({ x: '50%', y: this.seekAnchorY() })
+          .hitTestBehavior(HitTestMode.None)
+          .bindPopup(this.pillPopupVisible, {
+            builder: (): void => { this.gesturePillBuilder(); },
+            placement: Placement.Bottom,
+            // ⭐ 用**显示瞬间冻结**的偏移（= −结构高度/2）：卷帘期间恒定 ⇒ 面板顶边不动 ⇒
+            //   只会自上而下拉开；缩略图晚到时锚点才用 hintRise() 补偿（见 hintOffsetY）。
+            offset: { x: 0, y: this.hintOffsetY },
+            enableArrow: false,
+            autoCancel: false,
+            mask: false,
+            // ⛔ 纯装饰弹层：不响应点击/滑动关闭，但**返回必须转交页面**（见本块上方长注释）
+            //   ⚠️ 不调 action.dismiss()：显隐由状态驱动，被框架关掉会与 @State 失步
+            onWillDismiss: (action: DismissPopupAction): void => {
+              if (action.reason === DismissReason.PRESS_BACK) { this.onOverlayBack(); }
+            },
+            radius: this.hintRadius(),
+            // ⭐ 显隐动画：淡入淡出（尺寸生长由"卷帘"负责，见 hintGrow）
+            transition: this.hintTransition(),
+            colorMode: AnchoredColorMode.FOLLOW_TARGET,
+            systemMaterial: MaterialUtil.pillMaterial(),
+          } as CustomPopupOptions)
+
+        // ⭐ 长按加速胶囊（同通道，锚点更靠上，radius 18）
+        Column()
+          .width(1)
+          .height(1)
+          .position({ x: '50%', y: this.holdAnchorY() })
+          .hitTestBehavior(HitTestMode.None)
+          .bindPopup(this.holdPopupVisible, {
+            builder: (): void => { this.holdPillBuilder(); },
+            placement: Placement.Bottom,
+            offset: { x: 0, y: this.hintOffsetY },
+            enableArrow: false,
+            autoCancel: false,
+            mask: false,
+            // ⛔ 纯装饰弹层：不响应点击/滑动关闭，但**返回必须转交页面**（见本块上方长注释）
+            //   ⚠️ 不调 action.dismiss()：显隐由状态驱动，被框架关掉会与 @State 失步
+            onWillDismiss: (action: DismissPopupAction): void => {
+              if (action.reason === DismissReason.PRESS_BACK) { this.onOverlayBack(); }
+            },
+            radius: 18,
+            // ⭐ 显隐 = 淡入淡出（弹层自己不做 scale：它的缩放参照系不是胶囊，方向会随布局乱 —— 见 startHoldPop）；
+            //   真正的"原地弹入"由 holdPillShell 的尺寸 + 内容 scale + 锚点补偿完成
+            transition: this.hintTransition(),
+            colorMode: AnchoredColorMode.FOLLOW_TARGET,
+            systemMaterial: MaterialUtil.pillMaterial(),
+          } as CustomPopupOptions)
+
+        // ⭐ 长按涟漪描边（常驻，弹层之外；与胶囊中心重合）
+        this.holdRippleRing(this.hintPopPadV());
+      } else {
+        // ⭐ 老设备（不支持沉浸光感）：回到原来的内联条件渲染，不走 bindPopup
+        //   （6.1 老系统解析 26.0.0 新增弹层字段会打挂整个 VideoControls 子树）
+        // ── seek 胶囊（内联通道，居中） ──
+        if (this.showGestureHint && this.gestureHintMainText && this.gestureHintType === 'seek') {
+          // 外层只负责定位；材质与圆角交给 ImmersiveLightWrapper（与直播页分类胶囊同一套）
+          Column() {
+            ImmersiveLightWrapper({
+              radius: this.hintRadius(),
+              materialStyle: 0,
+              fallbackColor: '#66000000',
+              enableLight: false
+            }) {
+              // ⭐ 与 popup 通道**共用** seekCard（含整卡卷帘外壳，红线 9），不再各写一份
+              this.seekCard();
+            }
+          }
+          // ⭐ 顶边固定：位置给"卡片顶边该在的地方"，**不再用 translate(-50%) 居中**
+          //   （translate 相对自身尺寸 ⇒ 高度越长越往上顶 = 上下对开，正是"方向时对时错"的根源）
+          .position({ x: '50%', y: this.legacyHintTopY(0.30) })
+          .translate({ x: '-50%' })
+          .transition(this.hintTransition())
+        }
+
+        // 长按加速提示（胶囊遮罩，独立靠上定位）
+        if (this.showGestureHint && this.gestureHintMainText && this.gestureHintType === '') {
+          Column() {
+            ImmersiveLightWrapper({
+              radius: 18,
+              materialStyle: 0,
+              fallbackColor: '#66000000',
+              enableLight: false
+            }) {
+              // ⭐ 与 popup 通道共用外壳（红线 9）：尺寸 / 内容 scale / onAppear 弹入都在里面
+              this.holdPillShell();
+            }
+          }
+          // ⭐ **按中心定位**（内联元素用 translate(-50%,-50%) 天然围绕中心缩放，与 popup 通道等价）：
+          //   ⚠️ 用百分比而非 `vcH*0.10`（vcH 在该布局下可能仍是 0，退化分支会丢掉常量，见 holdRippleRing 注释）
+          .position({ x: '50%', y: '10%' })
+          .translate({ x: '-50%', y: '-50%' })
+          // 与 popup 通道同款：只做淡入淡出
+          .transition(this.hintTransition())
+        }
+        // ⭐ 长按涟漪描边（常驻、弹层/条件渲染之外；与胶囊中心重合）
+        this.holdRippleRing(0);
+      }
+
+      // 底部提示
+      if (this.showBottomHint && this.bottomHintText) {
+        Column() {
+          Row() {
+            if (this.bottomHintImage) {
+              Image(this.bottomHintImage)
+                .width(24)
+                .height(24)
+                .fillColor('#FFFFFF')
+                .margin({ right: 8 })
+            }
+            Text(this.bottomHintText)
+              .fontSize(14)
+              .fontColor('#FFFFFF')
+          }
+          .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+          .backgroundColor('#90000000')
+          .borderRadius(8)
+        }
+        .position({ x: '50%', y: '25%' })
+        .translate({ x: '-50%', y: '-50%' })
+      }
+
+      // 播放速度提示（已移除 — 按钮文本变化即反映速率）
+    }
+    .width('100%')
+    .height('100%')
+    .blur(this.blurAmount)
+    .foregroundFilter(playbackHdrUiFilter(this.hdrUiRatio))
+    // ⭐ 实测播放器区域宽度（vp）：音量/亮度竖条的右侧锚点用它算数值 x
+    //   （popup 的 offset.x 在靠近窗口边缘时会被系统再推一次，位置不可控 —— 见 edgeAnchorX）
+    // ⚠️ `n.width / n.height` 的**静态类型是 `Length`**（`string | number | Resource`），
+    //   原先写 `n.width as number` 只是**类型断言、不做任何转换**：一旦运行时给的是字符串，
+    //   `w > 0` 就静默为 false ⇒ `vcW/vcH` 永远是 0（真机实测到 `vcH` 一直为 0 就是这个根因）。
+    //   现在统一走 `lenToVp()` 收口（数字直接用、带单位字符串再 parseFloat 兜一次）：
+    //   能拿到就写入，拿不到就保持旧值 —— 不会比原先更糟。
+    //   受它影响的：亮度竖条的右侧锚点（`edgeAnchorX`）、竖条涟漪环的位置、
+    //   `holdAnchorY()` 的弹入补偿、`seekAnchorY()` 的缩略图到达补偿。
+    .onAreaChange((_o: Area, n: Area) => {
+      const w: number = this.lenToVp(n.width);
+      if (w > 0 && Math.abs(w - this.vcW) > 0.5) this.vcW = w;
+      const h: number = this.lenToVp(n.height);
+      if (h > 0 && Math.abs(h - this.vcH) > 0.5) this.vcH = h;
+    })
+    .onTouch((e: TouchEvent) => { this.onPlayerTouch(e); })
+  }
+}
+
+
