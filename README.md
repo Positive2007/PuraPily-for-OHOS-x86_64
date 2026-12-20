@@ -86,10 +86,10 @@
 
 - DevEco Studio（自带 hvigor、node、ohpm）
 - **OpenHarmony API 23 SDK**（6.1.0.32；本分支的 `compileSdkVersion` / `targetSdkVersion` / `compatibleSdkVersion` 均为 `"23"`，`runtimeOS` 为 `"OpenHarmony"`）
-- 工程 `local.properties` 指向 SDK 根目录，例如：
+- 工程 `local.properties` 指向 SDK 根目录（换成你本机路径），例如：
 
   ```properties
-  sdk.dir=E:/Users/iGame16/AppData/Local
+  sdk.dir=D:/OpenHarmony
   ```
 
   该目录下需存在 `23/`（OpenHarmony API 23 SDK，`ets/oh-uni-package.json` 中 `apiVersion: 23`、`version: 6.1.0.32`）。
