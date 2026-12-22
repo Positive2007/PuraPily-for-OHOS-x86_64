@@ -1,5 +1,13 @@
 # 更新说明（本分支）
 
+## v2.7.10（versionCode 2007010）
+
+- 修复「我的 → 消息中心」一点击就闪退（`HdsMiniBarButton` 的 `@Prop onButtonClick` 函数类型不合法，改为普通成员）。
+- 开鸿真全屏改为严格链式：在 `EntryAbility` 的 `loadContent` 回调内对主窗口依次 `setWindowLayoutFullScreen(true)` → `setWindowSystemBarEnable([])` → 最后 `setWindowDecorVisible(false)`；退出逆序恢复。
+- 视频播放操作改为 PC 网页端习惯：鼠标移动唤起/重置控制栏、单击暂停/播放、双击进入/退出全屏（移动端逻辑不变）。
+- 控制栏新增音量调节（静音按钮 + 0~1 滑块），横屏/全屏底栏与竖屏半屏（PC）均显示。
+- 关闭弹幕时隐藏弹幕输入栏（横屏/全屏底栏与连刷浮层胶囊）。
+
 ## v2.7.9（versionCode 2007009）
 
 - 开鸿 x86 PC（deviceType 为 default）按窗口形态识别为桌面窗口，启动不再默认最大化（recover 回普通浮窗）。

@@ -112,6 +112,8 @@ export struct VideoControls {
   @Prop @Watch('refreshStatusSampling') referenceLandscapeHalfScreen: boolean = false;
   @Prop @Watch('refreshStatusSampling') referenceLandscapeFullscreen: boolean = false;
   @Prop @Watch('refreshStatusSampling') hidePlaybackControls: boolean = false;
+  /** 桌面窗口（2in1 / 开鸿 PC）：竖屏半屏控制栏也显示音量调控 */
+  @Prop pcMode: boolean = false;
   @Prop @Watch('refreshStatusSampling') statusStripAllowed: boolean = true;
   @Prop isCompleted: boolean = false;
   @Prop bufferedUntil: number = 0;
@@ -132,6 +134,8 @@ export struct VideoControls {
   // ⭐ 全屏控制栏镜像：按钮组左右整体对调（标准↔镜像）；与播放页双向绑定，弹窗跟随镜像
   @Link isMirrorControls: boolean;
   @Link isMuted: boolean;
+  /** 当前音量（0~1，静音时保留上次可听音量，滑块显示为 0） */
+  @Link volume: number;
   @Link playbackRate: number;
   @Link @Watch('syncHintPopups') showGestureHint: boolean;
   @Link @Watch('syncHintPopups') gestureHintMainText: string;
@@ -300,6 +304,8 @@ export struct VideoControls {
   setPlaybackRate: (rate: number) => void = (_rate: number) => {};
   toggleLock: () => void = () => {};
   toggleMute: () => void = () => {};
+  /** 控制栏音量滑块回调（0~1） */
+  onVolumeChange: (volume: number) => void = (_volume: number) => {};
   // ⭐ 镜像切换回调（播放页：取消控制栏延迟隐藏 + 持久化状态）
   onMirrorToggle: () => void = () => {};
   // ⭐ 下一集：是否有下一集（多P/番剧分集）+ 切下一集回调
@@ -1674,6 +1680,7 @@ export struct VideoControls {
         })
         Text(`${this.formatTime(this.currentTime)}/${this.formatTime(this.duration)}`)
           .fontSize(12).fontColor('#FFFFFF').maxLines(1)
+        if (this.pcMode) { this.VolumeControl() }
         Stack() {
           Image($r('app.media.ref_fullscreen')).width(24).height(24).fillColor('#FFFFFF')
         }.width(40).height(44).onClick(() => this.toggleFullscreen())
@@ -1742,6 +1749,40 @@ export struct VideoControls {
     }.width('100%').height('100%').id('reference-half-screen-controls')
   }
 
+  // 控制栏音量：静音开关 + 滑块（PC/横屏底栏）
+  @Builder
+  VolumeControl() {
+    Row({ space: 2 }) {
+      Stack() {
+        Image(this.isMuted || this.volume <= 0.001
+          ? $r('app.media.ic_public_sound_off')
+          : $r('app.media.ic_public_volume_down'))
+          .width(22).height(22).fillColor('#FFFFFF')
+      }
+      .width(30).height(40)
+      .id('volume-mute-toggle')
+      .onClick(() => this.toggleMute())
+      Slider({ value: this.isMuted ? 0 : this.volume, min: 0, max: 1, step: 0.01, style: SliderStyle.OutSet })
+        .width(this.referenceLandscapeHalfScreen ? 50 : 72)
+        .height(40)
+        .trackThickness(2)
+        .trackColor('#4DFFFFFF')
+        .selectedColor('#D34E7E')
+        .blockColor('#FFFFFF')
+        .blockSize({ width: 9, height: 9 })
+        .id('volume-slider')
+        .onChange((value: number, mode: SliderChangeMode) => {
+          if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving ||
+            mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+            this.onVolumeChange(value);
+          }
+        })
+    }
+    .alignItems(VerticalAlign.Center)
+    .flexShrink(0)
+    .onTouch((event: TouchEvent) => event.stopPropagation())
+  }
+
   @Builder
   ReferenceLandscapeBottomControls() {
       Column() {
@@ -1786,16 +1827,23 @@ export struct VideoControls {
               .width(this.referenceLandscapeHalfScreen ? 30 : 36).height(46).id('landscape-danmaku-settings').onClick(() => this.onDanmakuSettingsPress())
           }.alignItems(VerticalAlign.Center).flexShrink(0)
 
-          Row() {
-            // 评论页输入胶囊同款 capsule 材质 + 全圆角，占位文字在左；点击后打开共用弹幕编辑器。
-            NativeGlassInput({ inputHeight: 34 }) {
-              Row() {
-                Text('发个友善的弹幕见证当下').fontSize(13).fontColor(Color.White).maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-              }.width('100%').height('100%').padding({ left: 14, right: 14 })
-                .id('landscape-danmaku-send').onClick(() => this.onDanmakuPress())
-            }
-          }.layoutWeight(1)
+          if (this.isDanmakuEnabled) {
+            Row() {
+              // 评论页输入胶囊同款 capsule 材质 + 全圆角，占位文字在左；点击后打开共用弹幕编辑器。
+              NativeGlassInput({ inputHeight: 34 }) {
+                Row() {
+                  Text('发个友善的弹幕见证当下').fontSize(13).fontColor(Color.White).maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                }.width('100%').height('100%').padding({ left: 14, right: 14 })
+                  .id('landscape-danmaku-send').onClick(() => this.onDanmakuPress())
+              }
+            }.layoutWeight(1)
+          } else {
+            // 关闭弹幕时隐藏输入栏，用空白占位保持右侧按钮组仍然靠右。
+            Row().layoutWeight(1)
+          }
+
+          this.VolumeControl()
 
           Row({ space: 2 }) {
             Text('字幕').fontSize(13).fontColor(this.isSubtitleEnabled ? '#D34E7E' : '#FFFFFF')

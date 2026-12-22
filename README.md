@@ -28,7 +28,7 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 应用版本 | **2.7.9**（`versionCode 2007009`） |
+| 应用版本 | **2.7.10**（`versionCode 2007010`） |
 | 包名 | `com.pura.pili`（与上游一致） |
 | 基线 | 上游 `aryue/PuraPily` v2.7.5（`versionCode 2007005`） |
 | 编译 SDK | OpenHarmony API 23（6.1.0.32） |
@@ -36,12 +36,24 @@
 | 许可证 | GPL-3.0-only |
 
 > 安装包在 [Releases](../../releases) 中提供：
-> `PuraPily-2.7.9-kaihong-api23-signed.hap`（已用调试证书签名，可直接 `hdc install`）与 `-unsigned.hap`（需自行签名）。
+> `PuraPily-2.7.10-kaihong-api23-signed.hap`（已用调试证书签名，可直接 `hdc install`）与 `-unsigned.hap`（需自行签名）。
 > 由于包名与上游相同，本分支会**覆盖安装/替换**设备上已有的官方版 PuraPily，两者不能共存。
 
 ## 更新日志
 
-### v2.7.9（当前）
+### v2.7.10（当前）
+
+- **开鸿真全屏（严格链式）**：新增 `utils/DesktopFullscreenBridge.ets` 全局桥；`EntryAbility` 在 `windowStage.loadContent` 回调里取主窗口并注册全屏处理器，按开鸿 x86 实测的严格链序执行：`setWindowLayoutFullScreen(true)` → `setWindowSystemBarEnable([])` → **最后** `setWindowDecorVisible(false)`（前两步会重建 decor，早调会被重置）；退出逆序恢复。仅对 `deviceType=default` 被窗口探测识别为桌面的开鸿设备生效（`isWindowProbedDesktop()`），2in1/PC 仍走 `maximize(ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER)` 链；全屏期间 `normalizeDesktopWindow()` 不再把窗口还原。
+- **修复「我的 → 消息中心」一点击就闪退**：根因是 `components/infra/HdsMiniBarButton.ets` 用 `@Prop` 修饰函数类型 `onButtonClick`，运行时抛 `BusinessError 140115`（`attempt to assign value type: 'function'`）；改为普通成员 `onButtonClick: () => void = () => {}`。
+- **视频播放操作改为 PC 网页端习惯**（仅桌面/PC 模式）：
+  - 鼠标移动即唤起 / 重置控制栏（`onPcMouseMove`，挂在播放页根节点 `.onMouse`，`MouseAction.Move` 触发；弹层/面板打开、切全屏动画中不触发）；
+  - 单击 = 暂停 / 播放（延迟 250ms 以区分双击，不再切换控制栏显隐）；
+  - 双击 = 进入 / 退出全屏（`onTD` 中 PC 不再暂停/播放，`onTU` 中 PC 双击走 `toggleFS()`）；
+  - 移动端逻辑保持原样（单击显隐控制栏、双击暂停/播放）。
+- **控制栏新增音量调节**：`components/VideoControls.ets` 新增 `VolumeControl()`（静音按钮 `volume-mute-toggle` + 0~1 滑块 `volume-slider`），横屏 / 全屏底栏与竖屏半屏（PC）均显示；与手势调音量共用 `vol` / `mute` / 系统音量 / `AppStorage globalVolume/globalMuted`；滑块拖到 0 视为静音并保留上次音量，静音按钮切换静音图标（`ic_public_sound_off` / `ic_public_volume_down`）。
+- **关闭弹幕时隐藏弹幕输入栏**：横屏 / 全屏底栏的弹幕输入框在 `isDanmakuEnabled` 为 false 时不再渲染（用空白占位保持右侧按钮组靠右），连刷浮层胶囊的「发弹幕」输入同样隐藏。
+
+### v2.7.9
 
 修复开鸿 x86 PC 真机（`deviceType` 上报为 `default`，此前被当成移动设备）上的两个问题：
 
@@ -86,7 +98,7 @@
 | 搜索 / 直播长列表 | API 26 懒加载布局 | `Column` / `Flex` 换行（非懒加载，长列表性能下降） |
 | 运行中系统字号变化 | 实时跟随 | 仅启动/切换时对齐一次 |
 | 悬浮底栏默认值 | 开启 | 关闭（PC 操作习惯） |
-| PC（2in1 / 开鸿桌面）窗口 | 移动端沉浸式 | 常规浮窗启动（不默认最大化）+ 真窗口全屏（隐藏标题栏与任务栏）、空格/ESC/双击、可收起侧栏 |
+| PC（2in1 / 开鸿桌面）窗口 | 移动端沉浸式 | 常规浮窗启动（不默认最大化）+ 真窗口全屏（开鸿 `default` 走布局全屏→隐藏系统栏→最后隐藏标题栏的严格链）、空格/ESC、鼠标移动唤起控制栏、单击暂停/播放、双击进/退全屏、控制栏音量、可收起侧栏 |
 
 ## 构建
 
@@ -139,10 +151,10 @@ node "D:\Program Files\Huawei\DevEco Studio_1\tools\hvigor\bin\hvigorw.js" `
 
 ```bash
 # 首次安装（signed 包）
-hdc install PuraPily-2.7.9-kaihong-api23-signed.hap
+hdc install PuraPily-2.7.10-kaihong-api23-signed.hap
 
 # 覆盖安装升级（本分支每个版本 versionCode 递增）
-hdc install -r PuraPily-2.7.9-kaihong-api23-signed.hap
+hdc install -r PuraPily-2.7.10-kaihong-api23-signed.hap
 ```
 
 - `unsigned` 包需要先用自己的证书签名（`hap-sign-tool` 或 DevEco 的签名能力）。
@@ -152,6 +164,9 @@ hdc install -r PuraPily-2.7.9-kaihong-api23-signed.hap
 
 - 本分支的界面与交互改动在 **MateBook Pro 模拟器（2in1，HarmonyOS 7.0.0 / API 26，x86_64）** 上完成验证：安装启动（浮窗，非最大化）、首页、设置、视频播放页分栏、真窗口全屏 / ESC 退出、空格与双击暂停、侧栏收起与悬停展开按钮等均正常，无 jscrash。
 - v2.7.9 针对开鸿真机 `deviceType=default` 的桌面窗口识别与真全屏链序**尚未在开鸿真机验证**（模拟器无法复现开鸿窗口管理器行为）；可用 `hdc shell hilog | grep PcDevice` 查看探测结果（`probe: deviceType=... status=... decor=... desktop=true/false`）与 `FSDBG` 全屏日志确认。
+- v2.7.10 在 MateBook Pro 模拟器（2in1，API 26）上验证：消息中心不再闪退（`HdsMiniBarButton` 修复）；鼠标移动唤起控制栏（隐藏状态下移动即出现）；PC 单击暂停/播放（暂停后不切换控制栏）；双击进入真全屏、ESC 退出恢复浮窗；控制栏音量滑块（拖动 0→约 0.9，图标实心↔空心切换）与静音按钮（全屏/浮窗均生效）；关闭弹幕后 `landscape-danmaku-send` 输入框消失、开启后恢复。
+- v2.7.10 的开鸿严格全屏链（`DesktopFullscreenBridge` → `EntryAbility` 三步链）**仅对 `isWindowProbedDesktop()` 为 true 的开鸿真机生效**，2in1 模拟器走的是 maximize 链，因此这条仍需在开鸿真机复测。
+- 模拟器为无窗口（`-noWindow`）模式，`uinput -M` 的鼠标按键点击注入不生效（`Mouse is invisible`，`-d/-u/-c` 均无反应，仅移动与 `-b` 双击有效），因此按钮点击类验证改用 `uitest uiInput click/drag`（触摸注入，与真实鼠标走同一套 `onClick`/`Slider` 逻辑）。
 - 源码已用 **OpenHarmony API 23 SDK** 编译通过（`BUILD SUCCESSFUL`），编译期不再引用任何 API 23 中不存在的 Kit / 符号。
 - 模拟器系统为 API 26，与开鸿 API 23 仍有差异：**无法验证开鸿真机上的模块缺失**（如 `MediaKit`、`ArkWeb`、`FormKit`、`NotificationKit`、`BackgroundTasksKit`、`SensorServiceKit`、`IPCKit`、`MultimodalAwarenessKit` 等未在开鸿真机逐一实测）。若真机启动日志提示某模块缺失，需要在启动链做动态导入或降级。
 - 直播、番剧、登录（WebView）、离线缓存等依赖上述模块的功能，建议在开鸿真机上按需回归。
@@ -167,6 +182,7 @@ hdc install -r PuraPily-2.7.9-kaihong-api23-signed.hap
 │   └── src/main/
 │       ├── ets/
 │       │   ├── utils/PcDevice.ets       桌面窗口识别（2in1/pc 或按窗口形态识别开鸿 default）
+│       │   ├── utils/DesktopFullscreenBridge.ets  开鸿严格全屏链的全局桥（EntryAbility 注册 / 播放页调用）
 │       │   ├── utils/KaiCompat.ets      API 23 兼容占位（apiAvailable、KaiReusableInfo）
 │       │   ├── utils/GlassMaterial.ets  材质降级实现
 │       │   ├── components/SplitPaneLayout.ets  分栏布局与侧栏收起/展开按钮

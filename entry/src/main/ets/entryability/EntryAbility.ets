@@ -33,6 +33,7 @@ import { BiliLinkParser, BiliLinkResult } from '../utils/BiliLinkParser';
 import { checkForUpdate, UpdateCheckStatus } from '../services/UpdateChecker';
 import { RecommendFilterSettings } from '../services/RecommendFilterSettings';
 import { isPcLikeDevice, refreshDesktopWindow, registerDesktopProbeWindow } from '../utils/PcDevice';
+import { registerDesktopFullscreen } from '../utils/DesktopFullscreenBridge';
 
 const DOMAIN = 0x0000;
 const TAG = 'EntryAbility';
@@ -549,6 +550,56 @@ export default class EntryAbility extends UIAbility {
   }
 
   private desktopWindowNormalized: boolean = false;
+  /** 开鸿 PC 严格链式全屏进行中：期间 onForeground 的窗口规范化不能把全屏还原掉。 */
+  private desktopFullscreenActive: boolean = false;
+
+  /**
+   * 开鸿 x86 PC（deviceType=default）真全屏：EntryAbility 主窗口上的严格三步链。
+   *   1) setWindowLayoutFullScreen(true)  — 布局铺到系统栏下方
+   *   2) setWindowSystemBarEnable([])     — 压住底部任务栏
+   *   3) setWindowDecorVisible(false)     — 隐藏标题栏
+   * 顺序不能换：前两步都会重建 decor，setWindowDecorVisible 必须最后调用，否则会被重置。
+   */
+  private async enterKaihongFullscreen(win: window.Window): Promise<void> {
+    this.desktopFullscreenActive = true;
+    try {
+      await win.setWindowLayoutFullScreen(true);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'enter fullscreen: layout failed: %{public}s', errMsg(e));
+    }
+    try {
+      await win.setWindowSystemBarEnable([]);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'enter fullscreen: bars failed: %{public}s', errMsg(e));
+    }
+    try {
+      win.setWindowDecorVisible(false);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'enter fullscreen: decor failed: %{public}s', errMsg(e));
+    }
+    hilog.info(DOMAIN, TAG, 'enter fullscreen strict chain done');
+  }
+
+  /** 退出真全屏：按相反顺序恢复布局、系统栏，最后恢复标题栏。 */
+  private async exitKaihongFullscreen(win: window.Window): Promise<void> {
+    this.desktopFullscreenActive = false;
+    try {
+      await win.setWindowLayoutFullScreen(false);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'exit fullscreen: layout failed: %{public}s', errMsg(e));
+    }
+    try {
+      await win.setWindowSystemBarEnable(['status', 'navigation']);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'exit fullscreen: bars failed: %{public}s', errMsg(e));
+    }
+    try {
+      win.setWindowDecorVisible(true);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'exit fullscreen: decor failed: %{public}s', errMsg(e));
+    }
+    hilog.info(DOMAIN, TAG, 'exit fullscreen strict chain done');
+  }
 
   /**
    * 桌面窗口（2in1 / 开鸿 PC）的启动窗口规范化：
@@ -559,6 +610,7 @@ export default class EntryAbility extends UIAbility {
    *    这样应用启动不再默认最大化，用户手动最大化得到的是标准最大化窗口，不会带沉浸式布局的毛病。
    */
   private async normalizeDesktopWindow(windowClass: window.Window): Promise<void> {
+    if (this.desktopFullscreenActive) return;
     this.desktopWindowNormalized = true;
     try {
       await windowClass.setWindowLayoutFullScreen(false);
@@ -675,6 +727,18 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, TAG, 'Succeeded in loading the content. Data: %{public}s', JSON.stringify(data) ?? '');
+      // 开鸿 PC 真全屏：在 loadContent 回调内用 windowStage 的主窗口注册严格链式入口，
+      // 播放页请求全屏时由这里在 Ability 侧执行三步链（标题栏隐藏必须最后调用）。
+      try {
+        const mainWin: window.Window = windowStage.getMainWindowSync();
+        registerDesktopFullscreen(
+          () => this.enterKaihongFullscreen(mainWin),
+          () => this.exitKaihongFullscreen(mainWin)
+        );
+        hilog.info(DOMAIN, TAG, 'desktop fullscreen handler registered');
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'register desktop fullscreen failed: %{public}s', errMsg(e));
+      }
       this.applyOrientationLockFromPrefs();
       // 首帧后再补测一次桌面窗口形态（个别设备在 onWindowStageCreate 时装饰高度/窗口状态还没就绪）。
       setTimeout(() => {

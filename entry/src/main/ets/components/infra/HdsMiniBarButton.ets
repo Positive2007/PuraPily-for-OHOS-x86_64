@@ -31,8 +31,14 @@ export struct HdsMiniBarButton {
   @Prop barPosition: BarPosition = BarPosition.End;
   /** 按钮栏是否与内容重叠（保留参数） */
   @Prop barOverlap: boolean = true;
-  /** 按钮点击事件回调 */
-  @Prop onButtonClick: (() => void) | undefined = undefined;
+  /**
+   * 按钮点击事件回调。
+   * ⚠️ 不能写成 @Prop：ArkTS 的 @Prop 不支持函数类型，传入回调时运行时会抛
+   *    BusinessError 140115（attempt to assign value type: 'function'）直接闪退
+   *    （消息中心进入时 WhisperInputBar / WhisperPage 都传了 onButtonClick）。
+   *    普通成员在构造时赋值即可，本组件内部也不需要在回调变化时重建。
+   */
+  onButtonClick: () => void = () => {};
   @StorageLink('isDarkMode') isDarkMode: boolean = false;
 
   @Builder
@@ -72,9 +78,7 @@ export struct HdsMiniBarButton {
       .backgroundBlurStyle(GlassMaterial.fallbackBlur('control'))
       .clip(true)
       .onClick(() => {
-        if (this.onButtonClick) {
-          this.onButtonClick();
-        }
+        this.onButtonClick();
       })
     }
     .size(this.getComputedContainerSize())

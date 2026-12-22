@@ -91,7 +91,8 @@ import { preferences } from '@kit.ArkData';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import deviceInfo from '@ohos.deviceInfo';
 import { KeyCode } from '@kit.InputKit';
-import { isPcLikeDevice, refreshDesktopWindow } from '../utils/PcDevice';
+import { isPcLikeDevice, isWindowProbedDesktop, refreshDesktopWindow } from '../utils/PcDevice';
+import { requestDesktopFullscreen } from '../utils/DesktopFullscreenBridge';
 import { StatusBarUtils } from '../utils/StatusBarUtils';
 import { PlaybackWindow } from '../services/PlaybackWindow';
 import AVCastPicker from '@ohos.multimedia.avCastPicker';
@@ -7372,6 +7373,23 @@ export struct VideoPlayerPage {
     this.schedAH();
   }
 
+  /**
+   * PC 端沿用网页播放器习惯：鼠标移动即唤起控制栏并重置自动隐藏计时。
+   * 挂在页面根节点上（鼠标事件会冒泡）；弹层/菜单打开或关灯态不打扰。
+   */
+  private onPcMouseMove(event: MouseEvent): void {
+    if (!this.isPcDevice || event.action !== MouseAction.Move) return;
+    if (!this.playerPageVisible || this.isAnimatingToFS || this.lk || this.isLightsOff) return;
+    if (this.commentSheetVisible || this.showDanmakuSheet || this.mp || this.sp || this.qp || this.mpb ||
+      this.cp || this.referenceLandscapeDanmakuOpen || this.referenceSubtitlePanelOpen) return;
+    if (this.referencePortraitFeedActive()) return;
+    if (!this.cv) {
+      this.showCR();
+    } else {
+      this.resetCT();
+    }
+  }
+
   // 取消延迟隐藏控制栏（按钮回调调用，阻止onTU中的延迟隐藏生效）
   private cancelDelayHide() {
     if (this.hc_ !== -1) { clearTimeout(this.hc_); this.hc_ = -1; }
@@ -8933,6 +8951,33 @@ export struct VideoPlayerPage {
     if (this.cv) this.resetCT();
   }
 
+  /**
+   * 控制栏音量滑块（0~1）：与手势调音量共用同一套系统音量 / 静音状态。
+   * 拖到 0 视为静音但保留上次可听音量（this.vol），取消静音时恢复。
+   */
+  private setVolumeFromControlBar(value: number): void {
+    const v = Math.min(1, Math.max(0, value));
+    if (v > 0.001) {
+      this.vol = v;
+      this.mute = false;
+    } else {
+      this.mute = true;
+    }
+    try {
+      const s = this.playbackResources_.video?.state;
+      if (s === 'prepared' || s === 'playing' || s === 'paused' || s === 'completed') {
+        this.playbackResources_.video?.setVolume(1.0);
+        this.playbackResources_.audio?.setVolume(1.0);
+        this.playbackResources_.audioGain = 1;
+      }
+    } catch (_e) {}
+    this.setSystemVolume(this.mute ? 0 : v);
+    AppStorage.setOrCreate('globalVolume', this.vol);
+    AppStorage.setOrCreate('globalMuted', this.mute);
+    this.cancelDelayHide();
+    if (this.cv) this.resetCT();
+  }
+
   private setSystemVolume(volume: number): void {
     this.systemVolume_.set(volume);
   }
@@ -9404,6 +9449,20 @@ export struct VideoPlayerPage {
    */
   private async enterPcFullscreenWindow(): Promise<void> {
     if (!this.mw || !isPcLikeDevice()) return;
+    // 开鸿 x86 PC（deviceType=default，自由窗口探测命中）：不走 2in1 的 maximize，
+    // 由 EntryAbility 主窗口执行严格三步链：布局全屏 → 隐藏系统栏 → 最后隐藏标题栏。
+    if (isWindowProbedDesktop()) {
+      try {
+        this.pcPreFsWindowStatus_ = this.mw.getWindowStatus();
+      } catch (_e) {
+        this.pcPreFsWindowStatus_ = -1;
+      }
+      const ok: boolean = await requestDesktopFullscreen(true);
+      this.pcFsEntered_ = ok;
+      logInfo(`[FSDBG] Kaihong enter strict chain ok=${ok} prevStatus=${this.pcPreFsWindowStatus_}`);
+      await this.waitForPcWindowViewport();
+      return;
+    }
     try {
       const status: window.WindowStatusType = this.mw.getWindowStatus();
       if (status === window.WindowStatusType.FULL_SCREEN) return;
@@ -9444,6 +9503,27 @@ export struct VideoPlayerPage {
     if (!this.mw || !isPcLikeDevice()) return;
     if (!this.pcFsEntered_) return;
     this.pcFsEntered_ = false;
+    if (isWindowProbedDesktop()) {
+      const prev: number = this.pcPreFsWindowStatus_;
+      this.pcPreFsWindowStatus_ = -1;
+      const ok: boolean = await requestDesktopFullscreen(false);
+      // 兜底：若原本是浮窗/最大化但系统仍停在 FULL_SCREEN/其他形态，把窗口模式拉回来。
+      try {
+        await new Promise<void>(resolve => setTimeout(resolve, 120));
+        const st: window.WindowStatusType = this.mw.getWindowStatus();
+        if (prev === window.WindowStatusType.MAXIMIZE) {
+          if (st !== window.WindowStatusType.MAXIMIZE) {
+            try { await this.mw.maximize(); } catch (_e) {}
+          }
+        } else if (prev === window.WindowStatusType.FLOATING &&
+          (st === window.WindowStatusType.FULL_SCREEN || st === window.WindowStatusType.MAXIMIZE)) {
+          try { await this.mw.recover(); } catch (_e) {}
+        }
+      } catch (_e) {}
+      logInfo(`[FSDBG] Kaihong exit strict chain ok=${ok} prevStatus=${prev}`);
+      await this.waitForPcWindowViewport();
+      return;
+    }
     try {
       const prev = this.pcPreFsWindowStatus_;
       this.pcPreFsWindowStatus_ = -1;
@@ -10582,8 +10662,11 @@ export struct VideoPlayerPage {
       this.dt_ = -1;
       this.dtp_ = true;
 
-      // 立即触发双击：暂停/播放
-      this.togglePP();
+      // PC 端沿用网页播放器习惯：双击 = 进入/退出全屏（在 Up 里切换，避免第一击先触发暂停/播放）
+      if (!this.isPcDevice) {
+        // 立即触发双击：暂停/播放
+        this.togglePP();
+      }
 
       // 清除之前可能设置的延迟隐藏timer
       this.cancelDelayHide();
@@ -10757,35 +10840,55 @@ export struct VideoPlayerPage {
     // ⭐ 手势拖动结束：走交互快速路径（SEEK_CLOSEST + 更短首帧等待）
     if (this.sk_ && this.playbackResources_.video) { this.sk_ = false; this.seek(this.ct, false, true); }
 
+    // PC 端双击（第二击 Up）：进入/退出全屏，不触发暂停/播放
+    if (this.isPcDevice && this.dtp_ && !wasMoved && !wasLongPress) {
+      this.dtp_ = false;
+      this.gm_ = '';
+      this.ml_ = false;
+      this.cancelDelayHide();
+      this.toggleFS();
+      this.finishLevelGesture_();
+      return;
+    }
     // 单击处理：控制栏已显示时200ms后隐藏，按钮回调可取消
     if (!this.dtp_ && !wasMoved && !wasLongPress) {
       if (this.commitDanmakuTimestamp()) { this.gm_ = ''; this.ml_ = false; return; }
-      if (this.cv) {
-        this.ip = false;
-        // 取消之前待处理的延迟隐藏
+      if (this.isPcDevice) {
+        // PC 网页习惯：单击 = 暂停/播放（延迟 250ms 等待可能的双击；鼠标移动负责唤起控制栏）
         this.cancelDelayHide();
-        // 200ms后隐藏控制栏，按钮的onClick可以在之前取消
-        this.hc_ = setTimeout(() => {
-          this.cv = false;
-          this.hc_ = -1;
-        }, 200);
+        if (this.dt_ !== -1) { clearTimeout(this.dt_); }
+        this.dt_ = setTimeout(() => {
+          this.dt_ = -1;
+          this.togglePP();
+        }, 250);
       } else {
-        // 不立即显示控制栏——由dt_超时（250ms）确认无双击后再显示，彻底避免闪现
-        this.cancelDelayHide();
-        if (this.ct_ !== -1) { clearTimeout(this.ct_); this.ct_ = -1; }
-      }
-
-      // 设置250ms双击等待窗口
-      if (this.dt_ !== -1) { clearTimeout(this.dt_); }
-      this.dtwcv_ = this.wcv_;  // 标记本次单击时cv的状态：false→dt_负责显示，true→dt_纯等待双击
-      this.dt_ = setTimeout(() => {
-        this.dt_ = -1;
-        // 如果cv尚未显示且本次单击时cv为false，说明是"单击显示"场景
-        if (!this.cv && !this.dtwcv_) {
-          this.cv = true;
-          this.schedAH();
+        if (this.cv) {
+          this.ip = false;
+          // 取消之前待处理的延迟隐藏
+          this.cancelDelayHide();
+          // 200ms后隐藏控制栏，按钮的onClick可以在之前取消
+          this.hc_ = setTimeout(() => {
+            this.cv = false;
+            this.hc_ = -1;
+          }, 200);
+        } else {
+          // 不立即显示控制栏——由dt_超时（250ms）确认无双击后再显示，彻底避免闪现
+          this.cancelDelayHide();
+          if (this.ct_ !== -1) { clearTimeout(this.ct_); this.ct_ = -1; }
         }
-      }, 250);
+
+        // 设置250ms双击等待窗口
+        if (this.dt_ !== -1) { clearTimeout(this.dt_); }
+        this.dtwcv_ = this.wcv_;  // 标记本次单击时cv的状态：false→dt_负责显示，true→dt_纯等待双击
+        this.dt_ = setTimeout(() => {
+          this.dt_ = -1;
+          // 如果cv尚未显示且本次单击时cv为false，说明是"单击显示"场景
+          if (!this.cv && !this.dtwcv_) {
+            this.cv = true;
+            this.schedAH();
+          }
+        }, 250);
+      }
     }
     this.gm_ = '';
     this.ml_ = false;
@@ -11530,6 +11633,7 @@ export struct VideoPlayerPage {
         referenceHalfScreen: this.referenceHalfScreenControlsActive(),
         referenceLandscapeHalfScreen: this.referenceHalfScreenControlsActive() && this.isLs,
         referenceLandscapeFullscreen: this.referenceLayout && this.fs && this.isLs,
+        pcMode: this.isPcDevice,
         hidePlaybackControls: this.referenceLayout &&
           (!this.fs && !this.isLs && (this.referenceFeed || this.referenceModeAnimating)),
         isPlaying: $play,
@@ -11547,6 +11651,8 @@ export struct VideoPlayerPage {
         isFullscreen: $fs,
         isMirrorControls: $isMirrorControls,
         isMuted: $mute,
+        volume: $vol,
+        onVolumeChange: (v: number) => { this.setVolumeFromControlBar(v); },
         playbackRate: $rt,
         showGestureHint: $gh,
         gestureHintMainText: $ght,
@@ -12720,6 +12826,7 @@ export struct VideoPlayerPage {
       .focusable(true)
       .defaultFocus(true)
       .onKeyEventDispatch((event: KeyEvent): boolean => this.handlePlayerKeyEvent(event))
+      .onMouse((event: MouseEvent) => { this.onPcMouseMove(event); })
   }
 
   // ⭐ 选集弹窗内容
@@ -16306,10 +16413,12 @@ export struct VideoPlayerPage {
                   .width(23).height(23).id('feed-danmaku-toggle')
                   .accessibilityText(this.isDanmakuEnabled ? '关闭弹幕' : '开启弹幕')
                   .onClick(() => { this.toggleDanmaku(); })
-                Rect().width(0.5).height(13).fill('#888888')
-                Text('发弹幕').fontSize(13).fontColor('#E7E9EB')
-                  .layoutWeight(1).height('100%').id('feed-danmaku-input')
-                  .onClick(() => { this.showDanmakuSheet = true; })
+                if (this.isDanmakuEnabled) {
+                  Rect().width(0.5).height(13).fill('#888888')
+                  Text('发弹幕').fontSize(13).fontColor('#E7E9EB')
+                    .layoutWeight(1).height('100%').id('feed-danmaku-input')
+                    .onClick(() => { this.showDanmakuSheet = true; })
+                }
               }.width('100%').height('100%').padding({ left: 12, right: 12 })
             }
           }.layoutWeight(1).constraintSize({ maxWidth: FEED_DANMAKU_MAX_W })

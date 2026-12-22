@@ -90,3 +90,11 @@ export function isPcLikeDevice(): boolean {
   }
   return refreshDesktopWindow(false);
 }
+
+/**
+ * 设备类型本身不是 2in1/pc，但窗口形态被探测为自由窗口（开鸿 x86 PC：deviceType=default）。
+ * 这类设备的真全屏走 EntryAbility 主窗口上的严格三步链，而不是 2in1 的 maximize(沉浸式)。
+ */
+export function isWindowProbedDesktop(): boolean {
+  return isPcLikeDevice() && !deviceTypeIsDesktop();
+}

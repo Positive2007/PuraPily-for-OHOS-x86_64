@@ -111,3 +111,49 @@
 - 构建：OpenHarmony API 23 SDK `BUILD SUCCESSFUL`（`build_api23_15.log`），ets-loader 组件直调扫描 0 处。
 - MateBook Pro 2in1 模拟器（API 26 x86_64）回归：启动浮窗 `[515,281][2605,1675]`（status=4 FLOATING）首页/底栏正常；播放页进入全屏后窗口 `[0,0][3120,2080]` 铺满屏幕、无标题栏/任务栏；ESC 退出后恢复原浮窗与左右分栏布局。
 - 未验证：开鸿真机上的实际全屏链与启动窗口形态（模拟器为 API 26 2in1，无法复现 deviceType=default 的开鸿窗口管理器行为），需在开鸿真机复测。
+
+## 八、v2.7.10 开鸿严格全屏链、消息中心闪退修复、PC 播放交互与音量/弹幕输入
+
+版本：`2.7.10` / `versionCode 2007010`（`PuraPily-2.7.10-kaihong-api23-{signed,unsigned}.hap`）。
+
+**1. 开鸿真全屏（严格链式）**
+
+- 新增 `utils/DesktopFullscreenBridge.ets`：模块级 `enterAction` / `exitAction`，`registerDesktopFullscreen(enter, exit)`、`hasDesktopFullscreenHandler()`、`requestDesktopFullscreen(enter)`（try/catch，返回是否执行）。
+- `entryability/EntryAbility.ets`：`loadContentWithScale` 的 `windowStage.loadContent('pages/Index', cb)` 回调内取 `windowStage.getMainWindowSync()` 并注册 `enterKaihongFullscreen(win)` / `exitKaihongFullscreen(win)`：
+  - 进入：`desktopFullscreenActive = true` → `await win.setWindowLayoutFullScreen(true)` → `await win.setWindowSystemBarEnable([])` → `win.setWindowDecorVisible(false)`（**必须最后**，前两步会重建 decor，早调会被重置）；
+  - 退出：`desktopFullscreenActive = false` → `setWindowLayoutFullScreen(false)` → `setWindowSystemBarEnable(['status','navigation'])` → `setWindowDecorVisible(true)`；
+  - `normalizeDesktopWindow()` 开头 `if (this.desktopFullscreenActive) return;`，避免 `onForeground` 时把全屏还原。
+- `utils/PcDevice.ets` 新增 `isWindowProbedDesktop()`（桌面窗口且非 2in1/pc，即开鸿 `deviceType=default`）；`VideoPlayerPage` 的 `enterPcFullscreenWindow()` / `exitPcFullscreenWindow()` 在该分支走桥（记录/恢复进入前窗口状态，退出后按需 `maximize()` / `recover()`），2in1/PC 仍走 v2.7.9 的 maximize 链。
+- 该路径在 2in1 模拟器（API 26）不会执行，**需开鸿真机复测**。
+
+**2. 「我的 → 消息中心」点击闪退**
+
+- 根因：`components/infra/HdsMiniBarButton.ets` 的 `@Prop onButtonClick: (() => void) | undefined`——ArkTS 的 `@Prop` 不支持函数类型，`WhisperInputBar` 传入回调时运行时报 `BusinessError 140115 ... attempt to assign value type: 'function'`，进程崩溃（jscrash 栈：`WhisperInputBar.ts:918 → HdsMiniBarButton`）。
+- 修复：改为普通成员 `onButtonClick: () => void = () => {};`，`.onClick(() => { this.onButtonClick(); })`（不传回调的调用方使用默认空函数）。
+- 验证：重装后进入消息中心正常显示双栏「消息」页（未登录/无网络时为“加载失败/请先登录”提示，属正常），无新 jscrash。
+
+**3. PC 视频播放操作逻辑（对齐网页端习惯）**
+
+- 鼠标移动唤起 / 重置控制栏：`VideoPlayerPage` 根节点 `.onMouse((e) => this.onPcMouseMove(e))`，仅 `isPcDevice && e.action === MouseAction.Move` 生效；控制栏已显示时调用 `resetCT()` 续时，未显示时 `showCR()`；弹幕/字幕/评论面板、倍速/画质等弹层打开、切换全屏动画中、锁屏/关灯时不触发。
+- 单击 = 暂停 / 播放：`onTU` 中 PC 单击改为延迟 250ms 调用 `togglePP()`（用于与双击区分），不再切换控制栏显隐。
+- 双击 = 进入 / 退出全屏：`onTD` 中 PC 不再执行暂停/播放；`onTU` 中 PC 双击（`dtp_` 且未移动/未长按）直接 `toggleFS()` 并清空双击状态。
+- 移动端分支保持原逻辑（单击显隐控制栏、双击暂停/播放）。
+
+**4. 控制栏音量调节**
+
+- `components/VideoControls.ets` 新增 `@Link volume`、`onVolumeChange`、`@Prop pcMode` 与 `@Builder VolumeControl()`：静音按钮（`volume-mute-toggle`，`isMuted || volume <= 0.001 ? ic_public_sound_off : ic_public_volume_down`）+ `Slider`（`volume-slider`，0~1、step 0.01、`SliderChangeMode.Begin/Moving/End/Click` 触发 `onVolumeChange`）。
+- 横屏 / 全屏底栏（`ReferenceLandscapeBottomControls`）始终显示；竖屏半屏（`ReferenceHalfScreenControls`）在 `pcMode` 时显示。
+- `VideoPlayerPage.setVolumeFromControlBar(v)`：clamp 0~1；`v > 0.001` 则 `vol = v, mute = false`，否则 `mute = true`（保留 `vol`）；设置 `video/audio.setVolume(1.0)` 并 `setSystemVolume(mute ? 0 : v)`；同步 `AppStorage globalVolume/globalMuted`。
+
+**5. 关闭弹幕时隐藏输入栏**
+
+- 横屏 / 全屏底栏：`if (this.isDanmakuEnabled) { NativeGlassInput('发个友善的弹幕见证当下', id landscape-danmaku-send) } else { Row().layoutWeight(1) }`；
+- 连刷浮层（ReferenceChrome）：`Rect()` 分隔线与「发弹幕」胶囊（`feed-danmaku-input`）包在 `if (this.isDanmakuEnabled)` 内。
+
+**验证（MateBook Pro 2in1 模拟器，API 26 x86_64，v2.7.10）**
+
+- 构建：OpenHarmony API 23 SDK `BUILD SUCCESSFUL`（`build_api23_16.log`，仅有原有重复 id WARN）。
+- 消息中心不闪退；播放页：隐藏状态下 `uinput -M -m` 移动鼠标控制栏出现；PC 单击暂停（按钮变播放三角、时间停住），再点恢复；`uinput -M -b` 双击进入全屏（铺满 3120×2080、无标题栏/任务栏），ESC 退出恢复浮窗分栏；全屏下鼠标移动唤起底栏。
+- 音量：`uitest click` 静音按钮 → 空心喇叭 + 滑块归零；`uitest drag` 滑块 0→约 0.9 → 实心喇叭 + 滑块跟随；全屏下静音按钮同样生效。
+- 弹幕：关闭后 `uitest dumpLayout` 中无 `landscape-danmaku-send`，重新开启后出现。
+- 说明：模拟器以 `-noWindow` 启动，`uinput -M` 的鼠标按键注入（`-d/-u/-c`）无效（`Mouse is invisible`），按钮点击/拖动验证改用 `uitest uiInput click/drag`（触摸注入，触发同一套 `onClick` / `Slider` 逻辑）；真实鼠标单击/双击/悬停与开鸿严格全屏链需在开鸿真机复测。
